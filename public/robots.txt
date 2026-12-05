@@ -5,3 +5,5 @@ Allow: /
 Disallow: /portal
 Disallow: /admin
 Disallow: /login
+
+Sitemap: https://hualway.netlify.app/sitemap.xml
