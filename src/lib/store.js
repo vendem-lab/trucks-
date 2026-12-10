@@ -144,7 +144,7 @@ export function startLiveStore(session = null) {
   const privateCollections = ['members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'];
   const allowedCollections = isStaff
     ? [...COLLECTIONS, 'applications', 'registrations', 'deliveries', 'deliveryConfirmations']
-    : ['loads', 'news', 'events', 'fleet', 'loadContacts', ...(session?.memberId ? ['members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'] : [])];
+    : ['loads', 'news', 'events', 'fleet', ...(session?.memberId ? ['loadContacts', 'members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'] : [])];
 
   const subscriptions = allowedCollections.map((name) => {
     const ref = collection(firebaseDb, name);

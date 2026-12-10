@@ -46,6 +46,12 @@ beforeAll(async () => {
       fleetPhoto: ''
     });
     await setDoc(doc(db, 'users/staff-1'), { role: 'staff' });
+    await setDoc(doc(db, 'loadContacts/load-1'), {
+      loadId: 'load-1',
+      contactName: 'Test Shipper',
+      contactPhone: '0240000000',
+      contactEmail: 'shipper@example.com'
+    });
   });
 });
 
@@ -96,6 +102,41 @@ describe('private member photo cache', () => {
     await assertFails(updateDoc(doc(db, 'members/member-1'), {
       fleetPhoto: 'data:image/png;base64,abc',
       updatedAt: '2026-11-25T00:02:00.000Z'
+    }));
+  });
+});
+
+describe('private shipper contact rules', () => {
+  it('allows staff and active members to read shipper contacts', async () => {
+    const { getDoc, doc } = await import('firebase/firestore');
+    const staffDb = testEnv.authenticatedContext('staff-1').firestore();
+    const memberDb = testEnv.authenticatedContext('member-1').firestore();
+    await assertSucceeds(getDoc(doc(staffDb, 'loadContacts/load-1')));
+    await assertSucceeds(getDoc(doc(memberDb, 'loadContacts/load-1')));
+  });
+
+  it('rejects unauthenticated and pending-member reads', async () => {
+    const { getDoc, doc } = await import('firebase/firestore');
+    await assertFails(getDoc(doc(testEnv.unauthenticatedContext().firestore(), 'loadContacts/load-1')));
+    const pendingDb = testEnv.authenticatedContext('pending-1').firestore();
+    await assertFails(getDoc(doc(pendingDb, 'loadContacts/load-1')));
+  });
+
+  it('allows only staff to change shipper contacts', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const staffDb = testEnv.authenticatedContext('staff-1').firestore();
+    const memberDb = testEnv.authenticatedContext('member-1').firestore();
+    await assertSucceeds(setDoc(doc(staffDb, 'loadContacts/load-2'), {
+      loadId: 'load-2',
+      contactName: 'Staff Shipper',
+      contactPhone: '0240000001',
+      contactEmail: 'staff-shipper@example.com'
+    }));
+    await assertFails(setDoc(doc(memberDb, 'loadContacts/load-2'), {
+      loadId: 'load-2',
+      contactName: 'Member Shipper',
+      contactPhone: '0240000002',
+      contactEmail: 'member-shipper@example.com'
     }));
   });
 });

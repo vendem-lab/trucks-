@@ -222,9 +222,8 @@ service cloud.firestore {
           && existsAfter(deliveryPath(id)));
     }
     match /loadContacts/{loadId} {
-      // Contact details are never public. Signed-in users may read them, and
-      // the interface only displays them to active members. Staff maintain them.
-      allow read: if signedIn();
+      // Contact details are private to staff and approved active members.
+      allow read: if isStaff() || isActiveMember(request.auth.uid);
       allow create, update, delete: if isStaff();
     }
     match /deliveries/{loadId} {
