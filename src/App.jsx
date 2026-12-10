@@ -1,11 +1,11 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
 import SiteLayout from './components/SiteLayout.jsx';
 import AdminLayout from './components/AdminLayout.jsx';
 import MemberLayout from './components/MemberLayout.jsx';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import { ToastProvider } from './context/ToastContext.jsx';
 import { AuthProvider } from './context/AuthContext.jsx';
-import { useEffect } from 'react';
 import { startLiveStore } from './lib/store.js';
 import { useAuth } from './context/authContext.js';
 
@@ -18,35 +18,38 @@ function LiveDataProvider({ children }) {
   return children;
 }
 
-import Home from './pages/Home.jsx';
-import About from './pages/About.jsx';
-import Loads from './pages/Loads.jsx';
-import Fleet from './pages/Fleet.jsx';
-import Membership from './pages/Membership.jsx';
-import News from './pages/News.jsx';
-import NewsArticle from './pages/NewsArticle.jsx';
-import Events from './pages/Events.jsx';
-import Contact from './pages/Contact.jsx';
-import ConfirmDelivery from './pages/ConfirmDelivery.jsx';
-import Login from './pages/Login.jsx';
-import NotFound from './pages/NotFound.jsx';
+const Home = lazy(() => import('./pages/Home.jsx'));
+const About = lazy(() => import('./pages/About.jsx'));
+const Loads = lazy(() => import('./pages/Loads.jsx'));
+const Fleet = lazy(() => import('./pages/Fleet.jsx'));
+const Membership = lazy(() => import('./pages/Membership.jsx'));
+const News = lazy(() => import('./pages/News.jsx'));
+const NewsArticle = lazy(() => import('./pages/NewsArticle.jsx'));
+const Events = lazy(() => import('./pages/Events.jsx'));
+const Contact = lazy(() => import('./pages/Contact.jsx'));
+const ConfirmDelivery = lazy(() => import('./pages/ConfirmDelivery.jsx'));
+const Login = lazy(() => import('./pages/Login.jsx'));
+const NotFound = lazy(() => import('./pages/NotFound.jsx'));
 
-import PortalOverview from './pages/portal/Overview.jsx';
-import PortalProfile from './pages/portal/Profile.jsx';
-import PortalDues from './pages/portal/Dues.jsx';
-import PortalAlerts from './pages/portal/Alerts.jsx';
-import PortalSettings from './pages/portal/Settings.jsx';
-import AdminSms from './pages/admin/Sms.jsx';
+const PortalOverview = lazy(() => import('./pages/portal/Overview.jsx'));
+const PortalProfile = lazy(() => import('./pages/portal/Profile.jsx'));
+const PortalDues = lazy(() => import('./pages/portal/Dues.jsx'));
+const PortalAlerts = lazy(() => import('./pages/portal/Alerts.jsx'));
+const PortalSettings = lazy(() => import('./pages/portal/Settings.jsx'));
+const AdminSms = lazy(() => import('./pages/admin/Sms.jsx'));
+const Dashboard = lazy(() => import('./pages/admin/Dashboard.jsx'));
+const Members = lazy(() => import('./pages/admin/Members.jsx'));
+const LoadsAdmin = lazy(() => import('./pages/admin/Loads.jsx'));
+const LoadRequestsAdmin = lazy(() => import('./pages/admin/LoadRequests.jsx'));
+const DuesAdmin = lazy(() => import('./pages/admin/Dues.jsx'));
+const NewsAdmin = lazy(() => import('./pages/admin/NewsAdmin.jsx'));
+const EventsAdmin = lazy(() => import('./pages/admin/EventsAdmin.jsx'));
+const Enquiries = lazy(() => import('./pages/admin/Enquiries.jsx'));
+const Settings = lazy(() => import('./pages/admin/Settings.jsx'));
 
-import Dashboard from './pages/admin/Dashboard.jsx';
-import Members from './pages/admin/Members.jsx';
-import LoadsAdmin from './pages/admin/Loads.jsx';
-import LoadRequestsAdmin from './pages/admin/LoadRequests.jsx';
-import DuesAdmin from './pages/admin/Dues.jsx';
-import NewsAdmin from './pages/admin/NewsAdmin.jsx';
-import EventsAdmin from './pages/admin/EventsAdmin.jsx';
-import Enquiries from './pages/admin/Enquiries.jsx';
-import Settings from './pages/admin/Settings.jsx';
+function RouteFallback() {
+  return <div className="route-loading" role="status" aria-label="Loading page" />;
+}
 
 export default function App() {
   return (
@@ -54,6 +57,7 @@ export default function App() {
       <ToastProvider>
         <AuthProvider>
           <LiveDataProvider>
+          <Suspense fallback={<RouteFallback />}>
           <Routes>
             <Route element={<SiteLayout />}>
               <Route path="/" element={<Home />} />
@@ -108,6 +112,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Route>
           </Routes>
+          </Suspense>
           </LiveDataProvider>
         </AuthProvider>
       </ToastProvider>
