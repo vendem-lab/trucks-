@@ -1,9 +1,16 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Controlled bootstrap exception: this exact address skips the email MFA
+    // gate. Keep in sync with src/lib/staffAccess.js.
+    function isBootstrapAdminEmail() {
+      return request.auth != null
+        && request.auth.token.get('email', '').lower() == 'admin@haulwayunion.org';
+    }
     function signedIn() {
       return request.auth != null
-        && request.auth.token.get('emailMfa', false) == true;
+        && (request.auth.token.get('emailMfa', false) == true
+          || isBootstrapAdminEmail());
     }
     function userDoc(uid) { return /databases/$(database)/documents/users/$(uid); }
     function memberDoc(uid) { return /databases/$(database)/documents/members/$(uid); }
@@ -24,7 +31,8 @@ service cloud.firestore {
     function canApply() {
       return request.auth != null
         && (request.auth.token.get('emailMfa', false) == true
-          || request.auth.token.get('email_verified', false) == true);
+          || request.auth.token.get('email_verified', false) == true
+          || isBootstrapAdminEmail());
     }
     function applicantSelf(uid) {
       return canApply() && request.auth.uid == uid;
@@ -33,6 +41,13 @@ service cloud.firestore {
       return value is string
         && value.size() >= minLength
         && value.size() <= maxLength;
+    }
+    // Controlled bootstrap exception: this address may create or promote its
+    // own staff profile. Keep in sync with src/lib/staffAccess.js.
+    function isBootstrapAdmin(uid) {
+      return request.auth != null
+        && request.auth.uid == uid
+        && isBootstrapAdminEmail();
     }
     function validFleet(data, memberId) {
       return data.keys().hasOnly([
@@ -161,6 +176,24 @@ service cloud.firestore {
         && data.tier in ['independent', 'owner_operator', 'fleet']
         && boundedString(data.createdAt, 1, 40);
     }
+    function validBootstrapStaffProfile(data, uid) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'memberId', 'memberStatus', 'tier',
+          'staffRole', 'createdAt'
+        ])
+        && data.uid == uid
+        && data.memberId == uid
+        && data.role == 'staff'
+        && data.memberStatus == 'active'
+        && data.email is string
+        && data.email.lower() == 'admin@haulwayunion.org'
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && boundedString(data.name, 1, 120)
+        && data.tier in ['independent', 'owner_operator', 'fleet']
+        && boundedString(data.staffRole, 1, 80)
+        && boundedString(data.createdAt, 1, 40);
+    }
     function validApplication(data, uid) {
       return data.keys().hasOnly([
           'uid', 'email', 'name', 'phone', 'tier', 'region', 'city',
@@ -188,10 +221,20 @@ service cloud.firestore {
     }
 
     match /users/{uid} {
-      allow create: if (isSelf(uid) || applicantSelf(uid))
-        && validPendingProfile(request.resource.data, uid);
+      allow create: if ((isSelf(uid) || applicantSelf(uid))
+          && validPendingProfile(request.resource.data, uid))
+        || (isBootstrapAdmin(uid)
+          && validBootstrapStaffProfile(request.resource.data, uid));
       allow read: if isSelf(uid) || applicantSelf(uid) || isStaff();
       allow update: if isStaff()
+        || (isBootstrapAdmin(uid)
+          && request.resource.data.role == 'staff'
+          && request.resource.data.memberStatus == 'active'
+          && boundedString(request.resource.data.staffRole, 1, 80)
+          && (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'role', 'memberStatus', 'staffRole'
+            ])
+            || validBootstrapStaffProfile(request.resource.data, uid)))
         || (isSelf(uid)
           && request.resource.data.role == resource.data.role
           && request.resource.data.memberStatus == resource.data.memberStatus

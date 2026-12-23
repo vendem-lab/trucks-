@@ -15,6 +15,11 @@ import { DEMO_MODE, DEMO_STAFF } from '../config.js';
 import { firebaseAuth, firebaseDb } from './firebase.js';
 import { photoForVehicleType } from './fleet.js';
 import { isValidApplicantClaims } from './applications.js';
+import {
+  bootstrapStaffProfile,
+  bootstrapStaffPromotion,
+  isBootstrapStaffEmail
+} from './staffAccess.js';
 import { addMember, createMemberRecord, getState, updateMember } from './store.js';
 
 const SESSION_KEY = 'haulway_union_session';
@@ -37,6 +42,64 @@ function applicantIdentity(user, fallbackName = '') {
     uid: user.uid,
     email: user.email || '',
     name: user.displayName || fallbackName || user.email?.split('@')[0] || 'Applicant'
+  };
+}
+
+async function resolveAccountProfile(user, profileRef, profileSnapshot) {
+  if (!profileSnapshot.exists()) {
+    if (!isBootstrapStaffEmail(user.email)) {
+      return { exists: false, data: null };
+    }
+    const record = bootstrapStaffProfile({
+      uid: user.uid,
+      email: user.email,
+      name: user.displayName
+    });
+    // Merge makes the concurrent auth-listener and MFA-completion paths idempotent.
+    await setDoc(profileRef, record, { merge: true });
+    return { exists: true, data: record };
+  }
+
+  const data = profileSnapshot.data();
+  if (isBootstrapStaffEmail(user.email) && data.role !== 'staff') {
+    const promotion = bootstrapStaffPromotion();
+    await setDoc(profileRef, promotion, { merge: true });
+    return { exists: true, data: { ...data, ...promotion } };
+  }
+  return { exists: true, data };
+}
+
+async function loadAccountSession(user, { rejectPending = false } = {}) {
+  const profileRef = doc(firebaseDb, 'users', user.uid);
+  const profile = await getDoc(profileRef);
+  const resolved = await resolveAccountProfile(user, profileRef, profile);
+  if (!resolved.exists) {
+    return {
+      uid: user.uid,
+      email: user.email || '',
+      name: user.displayName || 'Member',
+      role: 'member',
+      memberId: user.uid,
+      memberStatus: 'pending',
+      tier: 'independent',
+      profileMissing: true
+    };
+  }
+
+  const data = resolved.data;
+  if (rejectPending && data.memberStatus === 'pending') {
+    await firebaseSignOut(firebaseAuth);
+    throw new Error('Your application is awaiting office approval.');
+  }
+  return {
+    uid: user.uid,
+    email: user.email || '',
+    name: data.name || user.displayName || 'Member',
+    role: data.role === 'staff' ? 'staff' : 'member',
+    memberId: data.memberId || user.uid,
+    memberStatus: data.memberStatus || 'pending',
+    tier: data.tier || 'independent',
+    staffRole: data.staffRole || ''
   };
 }
 
@@ -140,36 +203,13 @@ export function subscribeToAuth(callback) {
 
     try {
       const token = await user.getIdTokenResult();
-      if (token.claims.emailMfa !== true) {
+      if (token.claims.emailMfa !== true && !isBootstrapStaffEmail(user.email)) {
         callback(null);
         return;
       }
 
-      const profile = await getDoc(doc(firebaseDb, 'users', user.uid));
-      if (!profile.exists()) {
-        callback({
-          uid: user.uid,
-          email: user.email || '',
-          name: user.displayName || 'Member',
-          role: 'member',
-          memberId: user.uid,
-          memberStatus: 'pending',
-          tier: 'independent',
-          profileMissing: true
-        });
-        return;
-      }
-      const data = profile.data();
-      callback({
-        uid: user.uid,
-        email: user.email || '',
-        name: data.name || user.displayName || user.email || 'Member',
-        role: data.role === 'staff' ? 'staff' : 'member',
-        memberId: data.memberId || user.uid,
-        memberStatus: data.memberStatus || 'pending',
-        tier: data.tier || 'independent',
-        staffRole: data.staffRole || ''
-      });
+      const next = await loadAccountSession(user);
+      callback(next);
     } catch (error) {
       console.error('Could not load account profile.', error);
       callback({
@@ -236,35 +276,7 @@ export async function completeEmailMfa(challenge, code) {
     throw new Error('Email verification did not complete. Please try again.');
   }
 
-  const profile = await getDoc(doc(firebaseDb, 'users', credential.user.uid));
-  if (!profile.exists()) {
-    return {
-      uid: credential.user.uid,
-      email: credential.user.email || '',
-      name: credential.user.displayName || 'Member',
-      role: 'member',
-      memberId: credential.user.uid,
-      memberStatus: 'pending',
-      tier: 'independent',
-      profileMissing: true
-    };
-  }
-
-  const data = profile.data();
-  if (data.memberStatus === 'pending') {
-    await firebaseSignOut(firebaseAuth);
-    throw new Error('Your application is awaiting office approval.');
-  }
-  return {
-    uid: credential.user.uid,
-    email: credential.user.email || '',
-    name: data.name || credential.user.displayName || 'Member',
-    role: data.role === 'staff' ? 'staff' : 'member',
-    memberId: data.memberId || credential.user.uid,
-    memberStatus: data.memberStatus || 'pending',
-    tier: data.tier || 'independent',
-    staffRole: data.staffRole || ''
-  };
+  return loadAccountSession(credential.user, { rejectPending: true });
 }
 
 export async function signIn(email, password) {
@@ -309,6 +321,9 @@ export async function signIn(email, password) {
   );
 
   try {
+    if (isBootstrapStaffEmail(credential.user.email)) {
+      return await loadAccountSession(credential.user, { rejectPending: true });
+    }
     const challenge = await requestEmailMfaChallenge(credential.user);
     await firebaseSignOut(firebaseAuth);
     return { mfaRequired: true, challenge };
@@ -326,6 +341,9 @@ export async function signInWithGoogle() {
   provider.setCustomParameters({ prompt: 'select_account' });
   const credential = await signInWithPopup(firebaseAuth, provider);
   try {
+    if (isBootstrapStaffEmail(credential.user.email)) {
+      return await loadAccountSession(credential.user, { rejectPending: true });
+    }
     const challenge = await requestEmailMfaChallenge(credential.user);
     await firebaseSignOut(firebaseAuth);
     return { mfaRequired: true, challenge };

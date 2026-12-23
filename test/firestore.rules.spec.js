@@ -414,6 +414,143 @@ describe('load claim concurrency rules', () => {
   });
 });
 
+describe('bootstrap staff access rules', () => {
+  const bootstrapClaims = { email: 'admin@haulwayunion.org' };
+  const bootstrapProfile = (uid, overrides = {}) => ({
+    uid,
+    email: 'admin@haulwayunion.org',
+    name: 'Union Administrator',
+    role: 'staff',
+    memberId: uid,
+    memberStatus: 'active',
+    tier: 'independent',
+    staffRole: 'Administrator',
+    createdAt: '2026-12-24T00:00:00.000Z',
+    ...overrides
+  });
+
+  it('lets the bootstrap admin create its own staff profile and use staff access without email MFA', async () => {
+    const { setDoc, getDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-bootstrap-1', bootstrapClaims);
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-bootstrap-1'),
+      bootstrapProfile('admin-bootstrap-1')
+    ));
+    await assertSucceeds(getDoc(doc(db, 'users/member-1')));
+    await assertSucceeds(getDoc(doc(db, 'applications/victim-1')));
+  });
+
+  it('accepts the bootstrap email case-insensitively without email MFA', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-case-1', {
+      email: 'ADMIN@HAULWAYUNION.ORG'
+    });
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-case-1'),
+      bootstrapProfile('admin-case-1')
+    ));
+  });
+
+  it('promotes an existing non-staff profile for the bootstrap email', async () => {
+    const { setDoc, getDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-promote-1', bootstrapClaims);
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-promote-1'),
+      pendingProfileRecord('admin-promote-1')
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-promote-1'),
+      { role: 'staff', memberStatus: 'active', staffRole: 'Administrator' },
+      { merge: true }
+    ));
+    await assertSucceeds(getDoc(doc(db, 'users/member-1')));
+  });
+
+  it('allows an idempotent merge from a stale concurrent bootstrap read', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-race-1', bootstrapClaims);
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-race-1'),
+      bootstrapProfile('admin-race-1')
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-race-1'),
+      bootstrapProfile('admin-race-1', { createdAt: '2026-12-24T00:00:01.000Z' }),
+      { merge: true }
+    ));
+  });
+
+  it('requires a bootstrap staff profile before granting staff-only reads', async () => {
+    const { setDoc, getDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-no-profile', { email: 'admin@haulwayunion.org' });
+    await assertFails(getDoc(doc(db, 'loadContacts/load-claimed')));
+    await assertSucceeds(setDoc(
+      doc(db, 'users/admin-no-profile'),
+      bootstrapProfile('admin-no-profile')
+    ));
+    await assertSucceeds(getDoc(doc(db, 'loadContacts/load-claimed')));
+  });
+
+  it('rejects whitespace-padded bootstrap email claims', async () => {
+    const { setDoc, getDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-whitespace', {
+      email: ' admin@haulwayunion.org '
+    });
+    await assertFails(setDoc(
+      doc(db, 'users/admin-whitespace'),
+      bootstrapProfile('admin-whitespace')
+    ));
+    await assertFails(getDoc(doc(db, 'users/member-1')));
+  });
+
+  it('rejects another email from creating or promoting to staff', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('staff-email-denied', {
+      emailMfa: true,
+      email: 'staff@haulwayunion.org'
+    });
+    await assertFails(setDoc(
+      doc(db, 'users/staff-email-denied'),
+      bootstrapProfile('staff-email-denied', { email: 'staff@haulwayunion.org' })
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'users/staff-email-denied'),
+      pendingProfileRecord('staff-email-denied')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/staff-email-denied'),
+      { role: 'staff', memberStatus: 'active', staffRole: 'Administrator' },
+      { merge: true }
+    ));
+  });
+
+  it('rejects cross-user bootstrap writes and invalid staff profiles', async () => {
+    const { setDoc, updateDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('admin-cross-1', bootstrapClaims);
+    await assertFails(setDoc(
+      doc(db, 'users/admin-cross-victim'),
+      bootstrapProfile('admin-cross-victim')
+    ));
+    await assertFails(updateDoc(doc(db, 'users/member-1'), {
+      role: 'staff',
+      memberStatus: 'active',
+      staffRole: 'Administrator'
+    }));
+    await assertFails(setDoc(
+      doc(db, 'users/admin-bad-email'),
+      bootstrapProfile('admin-bad-email', { email: 'other@example.com' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/admin-bad-extra'),
+      bootstrapProfile('admin-bad-extra', { isAdmin: true })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/admin-bad-status'),
+      bootstrapProfile('admin-bad-status', { memberStatus: 'pending' })
+    ));
+  });
+});
+
 describe('membership application rules', () => {
   it('allows a verified-email applicant to create their own pending profile and application', async () => {
     const { setDoc, getDoc, doc } = await import('firebase/firestore');
