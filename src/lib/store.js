@@ -3,6 +3,7 @@ import { buildSeed } from './seed.js';
 import { buildDemoFleet, demoFleetEntry, isDemoIllustration, publicFleetFields } from './fleet.js';
 import { buildLoadFromRequest, contactFromLoadRequest, validateLoadRequest } from './loadRequests.js';
 import { buildDeliveryRecord, createLoadReference, normalizeEmail } from './deliveries.js';
+import { buildMonthlyDuesInvoice, duesPeriodAt } from './duesSchedule.js';
 import {
   addDoc,
   collection,
@@ -1645,24 +1646,50 @@ export function deleteLoadRequest(id) {
 ------------------------------------------------------------------ */
 
 export async function addDues(payload) {
+  const period = String(payload.period || '').trim();
   if (!DEMO_MODE) {
+    const periodInvoices = await getDocs(
+      query(collection(firebaseDb, 'dues'), where('period', '==', period))
+    );
+    if (periodInvoices.docs.some((entry) => entry.data().memberId === payload.memberId)) {
+      throw new Error('An invoice already exists for this member and period.');
+    }
     const member = getRecord('members', payload.memberId);
-    const invoice = { id: uid('due'), reference: `DUE-${Date.now()}`, memberId: payload.memberId,
-      memberName: member?.name || payload.memberName || 'Member', period: String(payload.period || '').trim(),
-      amount: Number(payload.amount) || 0, dueDate: payload.dueDate || '', status: payload.status || 'due',
-      paidAt: '', method: '', note: String(payload.note || '').trim() };
+    const invoice = {
+      id: `monthly-${period}-${payload.memberId}`,
+      reference: `DUE-${Date.now()}`,
+      memberId: payload.memberId,
+      memberName: member?.name || payload.memberName || 'Member',
+      period,
+      amount: Number(payload.amount) || 0,
+      dueDate: payload.dueDate || '',
+      status: payload.status || 'due',
+      paidAt: '',
+      method: '',
+      note: String(payload.note || '').trim()
+    };
     const { id, ...data } = invoice;
-    await setDoc(doc(firebaseDb, 'dues', id), data);
+    const invoiceRef = doc(firebaseDb, 'dues', id);
+    await runTransaction(firebaseDb, async (transaction) => {
+      const existing = await transaction.get(invoiceRef);
+      if (existing.exists()) {
+        throw new Error('An invoice already exists for this member and period.');
+      }
+      transaction.set(invoiceRef, data);
+    });
     return invoice;
   }
   return commit((draft) => {
+    if (draft.dues.some((entry) => entry.memberId === payload.memberId && entry.period === period)) {
+      throw new Error('An invoice already exists for this member and period.');
+    }
     const member = draft.members.find((entry) => entry.id === payload.memberId);
     const invoice = {
-      id: uid('due'),
+      id: `monthly-${period}-${payload.memberId}`,
       reference: nextReference(draft, 'dues'),
       memberId: payload.memberId,
       memberName: member?.name || payload.memberName || 'Member',
-      period: String(payload.period || '').trim(),
+      period,
       amount: Number(payload.amount) || 0,
       dueDate: payload.dueDate || '',
       status: payload.status || 'due',
@@ -1673,6 +1700,71 @@ export async function addDues(payload) {
     draft.dues.unshift(invoice);
     return invoice;
   });
+}
+
+export async function generateCurrentPeriodDues() {
+  const now = new Date();
+  const period = duesPeriodAt(now);
+  const createdAt = now.toISOString();
+
+  if (DEMO_MODE) {
+    return commit((draft) => {
+      const invoicedMembers = new Set(
+        draft.dues.filter((invoice) => invoice.period === period).map((invoice) => invoice.memberId)
+      );
+      let createdCount = 0;
+      (draft.members || [])
+        .filter((member) => member.status === 'active' && !invoicedMembers.has(member.id))
+        .forEach((member) => {
+          draft.dues.unshift(buildMonthlyDuesInvoice(member.id, member, period, createdAt));
+          createdCount += 1;
+        });
+      return createdCount;
+    });
+  }
+
+  const [membersSnapshot, duesSnapshot] = await Promise.all([
+    getDocs(query(collection(firebaseDb, 'members'), where('status', '==', 'active'))),
+    getDocs(query(collection(firebaseDb, 'dues'), where('period', '==', period)))
+  ]);
+  const invoicedMembers = new Set(duesSnapshot.docs.map((invoice) => invoice.data().memberId));
+  const membersToInvoice = membersSnapshot.docs.filter((member) => !invoicedMembers.has(member.id));
+  const failures = [];
+  let createdCount = 0;
+
+  for (let offset = 0; offset < membersToInvoice.length; offset += 30) {
+    const batch = membersToInvoice.slice(offset, offset + 30);
+    const results = await Promise.all(batch.map(async (memberSnapshot) => {
+      const memberId = memberSnapshot.id;
+      try {
+        const invoice = buildMonthlyDuesInvoice(
+          memberId,
+          memberSnapshot.data(),
+          period,
+          createdAt
+        );
+        const invoiceRef = doc(firebaseDb, 'dues', invoice.id);
+        const { id: _invoiceId, ...invoiceData } = invoice;
+        const created = await runTransaction(firebaseDb, async (transaction) => {
+          const existing = await transaction.get(invoiceRef);
+          if (existing.exists()) return false;
+          transaction.set(invoiceRef, invoiceData);
+          return true;
+        });
+        if (created) createdCount += 1;
+        return null;
+      } catch (error) {
+        console.error('Could not generate monthly dues invoice.', { memberId, period, error });
+        return error;
+      }
+    }));
+    failures.push(...results.filter(Boolean));
+  }
+
+  if (failures.length) {
+    throw new Error(`Could not generate ${failures.length} monthly dues invoice(s) for ${period}.`);
+  }
+  return createdCount;
 }
 
 export function markDuesPaid(id, method = 'momo') {

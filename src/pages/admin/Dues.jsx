@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Modal from '../../components/Modal.jsx';
 import Field from '../../components/Field.jsx';
 import StatusBadge from '../../components/StatusBadge.jsx';
@@ -11,6 +11,7 @@ import { DUES_STATUSES, PAYMENT_METHODS, TIER_BY_ID } from '../../config.js';
 import {
   addDues,
   deleteDues,
+  generateCurrentPeriodDues,
   markDuesPaid,
   setDuesStatus,
   useStore
@@ -21,9 +22,9 @@ import { SMS_TEMPLATES } from '../../lib/sms.js';
 import { useToast } from '../../context/ToastContext.jsx';
 import { useAuth } from '../../context/authContext.js';
 
-function endOfMonth(period) {
+function dueDateForPeriod(period) {
   const [year, month] = String(period || currentPeriod()).split('-').map(Number);
-  return new Date(year, month, 0).toISOString().slice(0, 10);
+  return `${year}-${String(month).padStart(2, '0')}-28`;
 }
 
 export default function DuesAdmin() {
@@ -38,7 +39,7 @@ export default function DuesAdmin() {
     memberId: '',
     period: currentPeriod(),
     amount: '',
-    dueDate: endOfMonth(currentPeriod()),
+    dueDate: dueDateForPeriod(currentPeriod()),
     status: 'due',
     note: ''
   }));
@@ -47,6 +48,27 @@ export default function DuesAdmin() {
   const [payMethod, setPayMethod] = useState('momo');
   const [deleteId, setDeleteId] = useState(null);
   const [smsInvoiceId, setSmsInvoiceId] = useState(null);
+  const generatedPeriod = useRef('');
+
+  useEffect(() => {
+    if (state.loading || session?.role !== 'staff') return;
+    const period = currentPeriod();
+    if (generatedPeriod.current === period) return;
+    generatedPeriod.current = period;
+    generateCurrentPeriodDues()
+      .then((createdCount) => {
+        if (createdCount) {
+          push(
+            `${createdCount} monthly dues invoice(s) generated for ${formatPeriod(period)}.`,
+            'success'
+          );
+        }
+      })
+      .catch((error) => {
+        generatedPeriod.current = '';
+        push(error.message || 'Could not generate monthly dues invoices.', 'error');
+      });
+  }, [state.loading, session?.role, push]);
 
   const smsInvoice = smsInvoiceId
     ? state.dues.find((invoice) => invoice.id === smsInvoiceId)
@@ -118,7 +140,7 @@ export default function DuesAdmin() {
       memberId: '',
       period: currentPeriod(),
       amount: '',
-      dueDate: endOfMonth(currentPeriod()),
+      dueDate: dueDateForPeriod(currentPeriod()),
       status: 'due',
       note: ''
     });
@@ -204,6 +226,14 @@ export default function DuesAdmin() {
           hint={`${state.dues.length} invoices in total`}
           tone="brand"
         />
+      </div>
+
+      <div className="inline-note inline-note-info">
+        <Icon name="calendar" size={16} />
+        <span>
+          Opening this page each month generates invoices for active members if they do not
+          already have one. Invoices are due on the 28th; manual invoices use the same default.
+        </span>
       </div>
 
       <AdminToolbar
@@ -386,7 +416,7 @@ export default function DuesAdmin() {
                   setForm((currentForm) => ({
                     ...currentForm,
                     period: event.target.value,
-                    dueDate: endOfMonth(event.target.value)
+                    dueDate: dueDateForPeriod(event.target.value)
                   }));
                 }}
               />
