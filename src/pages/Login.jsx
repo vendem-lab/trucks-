@@ -43,7 +43,7 @@ export default function Login() {
   }
 
   if (session?.profileMissing && !session.profileError) {
-    return <Navigate to="/membership" replace />;
+    return <Navigate to="/apply/details" replace />;
   }
 
   if (session && !session.profileError) {
@@ -92,7 +92,7 @@ export default function Login() {
     }
     if (result.session.profileMissing) {
       push('Complete your membership application to join the union.', 'success');
-      navigate('/membership', { replace: true });
+      navigate('/apply/details', { replace: true });
       return;
     }
     const destination = requested &&
@@ -114,7 +114,7 @@ export default function Login() {
       return;
     }
     if (result.session.profileMissing) {
-      navigate('/membership', { replace: true });
+      navigate('/apply/details', { replace: true });
       return;
     }
     const destination =
@@ -220,7 +220,7 @@ export default function Login() {
           </>}
 
           <p className="auth-join">
-            Not a member yet? <Link to="/membership">Apply to join the union</Link>
+            Not a member yet? <Link to="/apply">Apply to join the union</Link>
           </p>
           </>}
         </div>

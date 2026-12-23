@@ -23,6 +23,8 @@ const About = lazy(() => import('./pages/About.jsx'));
 const Loads = lazy(() => import('./pages/Loads.jsx'));
 const Fleet = lazy(() => import('./pages/Fleet.jsx'));
 const Membership = lazy(() => import('./pages/Membership.jsx'));
+const Apply = lazy(() => import('./pages/Apply.jsx'));
+const ApplyDetails = lazy(() => import('./pages/ApplyDetails.jsx'));
 const News = lazy(() => import('./pages/News.jsx'));
 const NewsArticle = lazy(() => import('./pages/NewsArticle.jsx'));
 const Events = lazy(() => import('./pages/Events.jsx'));
@@ -65,6 +67,8 @@ export default function App() {
               <Route path="/loads" element={<Loads />} />
               <Route path="/fleet" element={<Fleet />} />
               <Route path="/membership" element={<Membership />} />
+              <Route path="/apply" element={<Apply />} />
+              <Route path="/apply/details" element={<ApplyDetails />} />
               <Route path="/news" element={<News />} />
               <Route path="/news/:id" element={<NewsArticle />} />
               <Route path="/events" element={<Events />} />

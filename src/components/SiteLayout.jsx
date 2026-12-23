@@ -57,7 +57,7 @@ export default function SiteLayout() {
                 </button>
               )}
               {!session && (
-                <Link to="/membership" className="btn btn-primary btn-block">
+                <Link to="/apply" className="btn btn-primary btn-block">
                   Join the union
                 </Link>
               )}
@@ -73,7 +73,7 @@ export default function SiteLayout() {
               </button>
             )}
             {!session && (
-              <Link to="/membership" className="btn btn-primary btn-sm">
+              <Link to="/apply" className="btn btn-primary btn-sm">
                 Join the union
                 <Icon name="arrowRight" size={15} />
               </Link>

@@ -61,10 +61,12 @@ function matchesDigest(expected, actual) {
   return expectedBuffer.length === actualBuffer.length && timingSafeEqual(expectedBuffer, actualBuffer);
 }
 
-async function sendCode(email, code, env) {
+async function sendCode(email, code, purpose, env) {
   if (!env.MAIL_API_KEY || !env.NOTIFICATION_FROM) {
     throw new HttpError(503, 'Email verification is not configured.');
   }
+  const application = purpose === 'application';
+  const label = application ? 'application verification' : 'sign-in verification';
 
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -75,8 +77,8 @@ async function sendCode(email, code, env) {
     body: JSON.stringify({
       from: env.NOTIFICATION_FROM,
       to: email,
-      subject: 'Your Haulway sign-in verification code',
-      text: `Your Haulway sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`
+      subject: `Your Haulway ${label} code`,
+      text: `Your Haulway ${application ? 'application' : 'sign-in'} code is ${code}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`
     })
   });
   if (!response.ok) throw new HttpError(502, 'The verification email could not be sent.');
@@ -138,7 +140,7 @@ async function beginChallenge({ auth, body, db, env }) {
   });
 
   try {
-    await sendCode(email, code, env);
+    await sendCode(email, code, purpose, env);
   } catch (error) {
     await db.runTransaction(async (transaction) => {
       const current = await transaction.get(challengeRef);

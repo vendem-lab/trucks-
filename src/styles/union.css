@@ -844,6 +844,21 @@
   font-size: 1.4rem;
 }
 
+.apply-verify-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.join-form-card .inline-note {
+  margin-bottom: 18px;
+}
+
+.join-form-card .form-error {
+  margin-bottom: 14px;
+}
+
 .join-aside {
   position: sticky;
   top: 96px;

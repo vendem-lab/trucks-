@@ -29,7 +29,7 @@ export default function ProtectedRoute({ children, role }) {
             {session.profileMissing ? (
               <>
                 <p>Finish a membership application to link this account to the union register.</p>
-                <Link to="/membership" className="btn btn-primary">Complete my application</Link>
+                <Link to="/apply/details" className="btn btn-primary">Complete my application</Link>
               </>
             ) : (
               <p>Contact the union office to finish linking your account.</p>

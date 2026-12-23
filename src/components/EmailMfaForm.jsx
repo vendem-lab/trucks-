@@ -2,7 +2,16 @@ import { useState } from 'react';
 import Field from './Field.jsx';
 import Icon from './Icon.jsx';
 
-export default function EmailMfaForm({ email, error, busy = false, onVerify, onCancel }) {
+export default function EmailMfaForm({
+  email,
+  error,
+  busy = false,
+  onVerify,
+  onCancel,
+  title = 'Check your email',
+  description = '',
+  cancelLabel = 'Cancel sign-in'
+}) {
   const [code, setCode] = useState('');
 
   const handleSubmit = async (event) => {
@@ -13,8 +22,8 @@ export default function EmailMfaForm({ email, error, busy = false, onVerify, onC
   return (
     <form className="auth-form" onSubmit={handleSubmit}>
       <div>
-        <h3>Check your email</h3>
-        <p>Enter the six-digit sign-in code sent to {email}.</p>
+        <h3>{title}</h3>
+        <p>{description || `Enter the six-digit sign-in code sent to ${email}.`}</p>
       </div>
       <Field label="Verification code" htmlFor="email-mfa-code" required>
         <input
@@ -39,7 +48,7 @@ export default function EmailMfaForm({ email, error, busy = false, onVerify, onC
         {busy ? 'Verifying…' : 'Verify and continue'}
       </button>
       <button type="button" className="btn btn-ghost btn-block" onClick={onCancel} disabled={busy}>
-        Cancel sign-in
+        {cancelLabel}
       </button>
     </form>
   );

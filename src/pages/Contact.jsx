@@ -125,7 +125,7 @@ export default function Contact() {
                   <strong>{BRAND.hours}</strong>
                 </div>
               </div>
-              <Link to={session ? account.to : '/membership'} className="contact-card">
+              <Link to={session ? account.to : '/apply'} className="contact-card">
                 <span className="addon-icon">
                   <Icon name="idCard" size={20} />
                 </span>

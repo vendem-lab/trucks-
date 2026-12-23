@@ -258,7 +258,7 @@ export default function Loads() {
               <Icon name="user" size={16} /> {account.label}
             </Link>
           ) : (
-            <Link to="/membership" className="btn btn-primary">
+            <Link to="/apply" className="btn btn-primary">
               Join to unlock contacts <Icon name="arrowRight" size={16} />
             </Link>
           )}
@@ -414,7 +414,7 @@ export default function Loads() {
                         </Link>
                       ) : (
                         <Link
-                          to={session ? '/portal' : '/membership'}
+                          to={session ? '/portal' : '/apply'}
                           className="btn btn-outline btn-sm"
                         >
                           <Icon name="lock" size={14} />{' '}
@@ -893,7 +893,7 @@ export default function Loads() {
               </p>
               <div className="alerts-login-actions">
                 <Link to="/login" className="btn btn-primary">Member login</Link>
-                <Link to="/membership" className="btn btn-outline">Join the union</Link>
+                <Link to="/apply" className="btn btn-outline">Join the union</Link>
               </div>
             </div>
           )}

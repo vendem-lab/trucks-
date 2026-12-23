@@ -19,6 +19,21 @@ service cloud.firestore {
         && exists(memberDoc(uid))
         && get(memberDoc(uid)).data.status == 'active';
     }
+    // Applicants may only write their own pending profile and application.
+    // A session counts when email MFA was completed or Firebase verified the email.
+    function canApply() {
+      return request.auth != null
+        && (request.auth.token.get('emailMfa', false) == true
+          || request.auth.token.get('email_verified', false) == true);
+    }
+    function applicantSelf(uid) {
+      return canApply() && request.auth.uid == uid;
+    }
+    function boundedString(value, minLength, maxLength) {
+      return value is string
+        && value.size() >= minLength
+        && value.size() <= maxLength;
+    }
     function validFleet(data, memberId) {
       return data.keys().hasOnly([
           'memberId', 'displayName', 'vehicleType', 'region', 'city',
@@ -133,12 +148,49 @@ service cloud.firestore {
         && data.createdAt is string
         && data.createdAt.size() <= 40;
     }
+    function validPendingProfile(data, uid) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'name', 'role', 'memberId', 'memberStatus', 'tier', 'createdAt'
+        ])
+        && data.uid == uid
+        && data.memberId == uid
+        && data.role == 'member'
+        && data.memberStatus == 'pending'
+        && boundedString(data.email, 3, 160)
+        && boundedString(data.name, 1, 120)
+        && data.tier in ['independent', 'owner_operator', 'fleet']
+        && boundedString(data.createdAt, 1, 40);
+    }
+    function validApplication(data, uid) {
+      return data.keys().hasOnly([
+          'uid', 'email', 'name', 'phone', 'tier', 'region', 'city',
+          'vehicleType', 'vehiclePlate', 'licenseNumber', 'emergencyName',
+          'emergencyPhone', 'notes', 'status', 'memberNumber', 'joinedAt', 'createdAt'
+        ])
+        && data.uid == uid
+        && data.status == 'pending'
+        && boundedString(data.email, 3, 160)
+        && boundedString(data.name, 1, 120)
+        && boundedString(data.phone, 7, 40)
+        && data.tier in ['independent', 'owner_operator', 'fleet']
+        && boundedString(data.region, 1, 60)
+        && boundedString(data.city, 1, 80)
+        && boundedString(data.vehicleType, 1, 60)
+        && boundedString(data.vehiclePlate, 1, 32)
+        && boundedString(data.licenseNumber, 1, 40)
+        && boundedString(data.emergencyName, 1, 120)
+        && boundedString(data.emergencyPhone, 7, 40)
+        && data.notes is string
+        && data.notes.size() <= 600
+        && boundedString(data.memberNumber, 1, 40)
+        && boundedString(data.joinedAt, 1, 40)
+        && boundedString(data.createdAt, 1, 40);
+    }
 
     match /users/{uid} {
-      allow create: if isSelf(uid)
-        && request.resource.data.role == 'member'
-        && request.resource.data.memberStatus == 'pending';
-      allow read: if isSelf(uid) || isStaff();
+      allow create: if (isSelf(uid) || applicantSelf(uid))
+        && validPendingProfile(request.resource.data, uid);
+      allow read: if isSelf(uid) || applicantSelf(uid) || isStaff();
       allow update: if isStaff()
         || (isSelf(uid)
           && request.resource.data.role == resource.data.role
@@ -180,19 +232,15 @@ service cloud.firestore {
       allow delete: if isStaff() || isSelf(memberId);
     }
     match /applications/{id} {
-      allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.status == 'pending'
-        && !request.resource.data.keys().hasAny(['password', 'role']);
+      allow create: if canApply()
+        && id == request.auth.uid
+        && validApplication(request.resource.data, request.auth.uid);
       // Applicants can correct or resubmit their own pending application.
       allow update: if isStaff()
-        || (signedIn()
-          && resource.data.uid == request.auth.uid
+        || (applicantSelf(resource.data.uid)
           && resource.data.status == 'pending'
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.status == 'pending'
-          && !request.resource.data.keys().hasAny(['password', 'role']));
-      allow read: if isStaff() || (signedIn() && resource.data.uid == request.auth.uid);
+          && validApplication(request.resource.data, request.auth.uid));
+      allow read: if isStaff() || applicantSelf(resource.data.uid);
       allow delete: if false;
     }
     match /counters/{id} {

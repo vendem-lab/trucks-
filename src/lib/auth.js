@@ -2,6 +2,7 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   GoogleAuthProvider,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithCustomToken,
@@ -13,6 +14,7 @@ import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
 import { DEMO_MODE, DEMO_STAFF } from '../config.js';
 import { firebaseAuth, firebaseDb } from './firebase.js';
 import { photoForVehicleType } from './fleet.js';
+import { isValidApplicantClaims } from './applications.js';
 import { addMember, createMemberRecord, getState, updateMember } from './store.js';
 
 const SESSION_KEY = 'haulway_union_session';
@@ -23,6 +25,19 @@ function today() {
 
 function memberNumber(uid) {
   return `HU-${String(uid || '').slice(0, 8).toUpperCase()}`;
+}
+
+async function profileExists(uid) {
+  const snapshot = await getDoc(doc(firebaseDb, 'users', uid));
+  return snapshot.exists();
+}
+
+function applicantIdentity(user, fallbackName = '') {
+  return {
+    uid: user.uid,
+    email: user.email || '',
+    name: user.displayName || fallbackName || user.email?.split('@')[0] || 'Applicant'
+  };
 }
 
 function readDemoSession() {
@@ -359,6 +374,145 @@ async function submitApplication(member, uid, email) {
   return { ...member, applicationId: result.applicationId };
 }
 
+export async function startApplicantAccount({ name, email, password } = {}) {
+  if (DEMO_MODE) throw new Error('Use the demo application form to create an account.');
+  const cleanName = String(name || '').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  let credential;
+  try {
+    credential = await createUserWithEmailAndPassword(firebaseAuth, cleanEmail, password);
+    if (cleanName) await updateProfile(credential.user, { displayName: cleanName });
+  } catch (error) {
+    if (error?.code !== 'auth/email-already-in-use') throw error;
+    // Let an applicant resume an unfinished application with the same password.
+    try {
+      credential = await signInWithEmailAndPassword(firebaseAuth, cleanEmail, password);
+      if (cleanName && !credential.user.displayName) {
+        await updateProfile(credential.user, { displayName: cleanName });
+      }
+    } catch {
+      throw error;
+    }
+  }
+
+  const user = credential.user;
+  try {
+    await user.reload();
+    if (user.emailVerified) {
+      const token = await user.getIdTokenResult(true);
+      if (isValidApplicantClaims(token.claims)) {
+        if (await profileExists(user.uid)) {
+          await firebaseSignOut(firebaseAuth);
+          throw new Error('An account already exists for this email. Sign in instead.');
+        }
+        return { ...applicantIdentity(user, cleanName), verified: true };
+      }
+    }
+    await sendEmailVerification(user);
+    return { ...applicantIdentity(user, cleanName), verified: false };
+  } catch (error) {
+    if (error?.message === 'An account already exists for this email. Sign in instead.') throw error;
+    await firebaseSignOut(firebaseAuth).catch(() => {});
+    throw error;
+  }
+}
+
+export async function resendApplicantVerification() {
+  if (DEMO_MODE) throw new Error('Email verification is not available in demo mode.');
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Start the application again to resend the verification email.');
+  await sendEmailVerification(user);
+  return true;
+}
+
+export async function checkApplicantVerification() {
+  if (DEMO_MODE) throw new Error('Email verification is not available in demo mode.');
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Start the application again to verify your email.');
+  await user.reload();
+  if (user.emailVerified) await user.getIdToken(true);
+  const token = await user.getIdTokenResult();
+  if (!isValidApplicantClaims(token.claims)) return { verified: false };
+  if (await profileExists(user.uid)) {
+    await firebaseSignOut(firebaseAuth);
+    throw new Error('An account already exists for this email. Sign in instead.');
+  }
+  return { verified: true, applicant: applicantIdentity(user) };
+}
+
+export async function sendApplicantOtp() {
+  if (DEMO_MODE) throw new Error('Email codes are not available in demo mode.');
+  return beginEmailMfa('application');
+}
+
+export async function startApplicantWithGoogle() {
+  if (DEMO_MODE) throw new Error('Google sign-in is available in Firebase live mode only.');
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  const credential = await signInWithPopup(firebaseAuth, provider);
+  const user = credential.user;
+  try {
+    const token = await user.getIdTokenResult(true);
+    if (!isValidApplicantClaims(token.claims)) {
+      await firebaseSignOut(firebaseAuth);
+      throw new Error('Google did not confirm this email address. Verify your email with a link or code instead.');
+    }
+    if (await profileExists(user.uid)) {
+      await firebaseSignOut(firebaseAuth);
+      throw new Error('You already have a union account. Sign in instead.');
+    }
+    return { ...applicantIdentity(user), verified: true };
+  } catch (error) {
+    if (error?.message === 'Google did not confirm this email address. Verify your email with a link or code instead.'
+      || error?.message === 'You already have a union account. Sign in instead.') {
+      throw error;
+    }
+    await firebaseSignOut(firebaseAuth).catch(() => {});
+    throw error;
+  }
+}
+
+export async function getApplicantProgress() {
+  if (DEMO_MODE) return null;
+  const user = firebaseAuth.currentUser;
+  if (!user) return null;
+  try {
+    await user.reload();
+    if (user.emailVerified) await user.getIdToken(true);
+    const token = await user.getIdTokenResult();
+    const applicant = applicantIdentity(user);
+    if (!isValidApplicantClaims(token.claims)) {
+      return { stage: 'verify-link', ...applicant };
+    }
+    if (await profileExists(user.uid)) {
+      return { stage: 'existing-account', ...applicant };
+    }
+    return { stage: 'verified', ...applicant };
+  } catch {
+    return null;
+  }
+}
+
+export async function getApplyApplicant() {
+  if (DEMO_MODE) return null;
+  const user = firebaseAuth.currentUser;
+  if (!user) return null;
+  try {
+    await user.reload();
+    if (user.emailVerified) await user.getIdToken(true);
+    const token = await user.getIdTokenResult();
+    if (!isValidApplicantClaims(token.claims)) return null;
+    const applicant = applicantIdentity(user);
+    if (await profileExists(user.uid)) {
+      return { ...applicant, existingAccount: true };
+    }
+    return applicant;
+  } catch {
+    return null;
+  }
+}
+
 export async function createMemberAccount(payload) {
   if (DEMO_MODE) {
     const member = addMember(payload);
@@ -395,11 +549,14 @@ export async function submitMemberApplication(payload) {
   if (DEMO_MODE) throw new Error('Use the standard application form in demo mode.');
 
   const user = firebaseAuth.currentUser;
-  if (!user) throw new Error('Sign in with Google again to finish your application.');
-
-  const email = String(user.email || payload.email || '').trim().toLowerCase();
+  if (!user) throw new Error('Verify your email again to finish your application.');
 
   try {
+    const token = await user.getIdTokenResult();
+    if (!isValidApplicantClaims(token.claims)) {
+      throw new Error('Verify your email before submitting the application.');
+    }
+    const email = String(user.email || payload.email || '').trim().toLowerCase();
     const existingProfile = await getDoc(doc(firebaseDb, 'users', user.uid));
     if (existingProfile.exists()) {
       throw new Error('An account already exists for this email. Sign in instead.');

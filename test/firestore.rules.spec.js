@@ -26,6 +26,39 @@ const fleetRecord = (photo = 'data:image/jpeg;base64,abc') => ({
   updatedAt: '2026-11-25T00:00:00.000Z'
 });
 
+const pendingProfileRecord = (uid, overrides = {}) => ({
+  uid,
+  email: `${uid}@example.com`,
+  name: 'Applicant One',
+  role: 'member',
+  memberId: uid,
+  memberStatus: 'pending',
+  tier: 'independent',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  ...overrides
+});
+
+const applicationRecord = (uid, overrides = {}) => ({
+  uid,
+  email: `${uid}@example.com`,
+  name: 'Applicant One',
+  phone: '+233 24 000 0000',
+  tier: 'independent',
+  region: 'Greater Accra',
+  city: 'Accra',
+  vehicleType: 'Dry van',
+  vehiclePlate: 'GT 4821-24',
+  licenseNumber: 'DL-448201',
+  emergencyName: 'Efua Mensah',
+  emergencyPhone: '+233 24 000 0001',
+  notes: '',
+  status: 'pending',
+  memberNumber: 'HU-APPLICAN',
+  joinedAt: '2026-12-01',
+  createdAt: '2026-12-01T00:00:00.000Z',
+  ...overrides
+});
+
 beforeAll(async () => {
   testEnv = await initializeTestEnvironment({
     projectId,
@@ -155,6 +188,7 @@ beforeAll(async () => {
       method: '',
       note: ''
     });
+    await setDoc(doc(db, 'applications/victim-1'), applicationRecord('victim-1'));
   });
 });
 
@@ -377,6 +411,191 @@ describe('load claim concurrency rules', () => {
     if (fulfilled.length !== 1 || rejected.length !== 1) {
       throw new Error(`Expected one claim to succeed, got ${fulfilled.length} successes.`);
     }
+  });
+});
+
+describe('membership application rules', () => {
+  it('allows a verified-email applicant to create their own pending profile and application', async () => {
+    const { setDoc, getDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('applicant-1', { email_verified: true });
+    await assertSucceeds(setDoc(
+      doc(db, 'users/applicant-1'),
+      pendingProfileRecord('applicant-1')
+    ));
+    await assertSucceeds(getDoc(doc(db, 'users/applicant-1')));
+    await assertSucceeds(setDoc(
+      doc(db, 'applications/applicant-1'),
+      applicationRecord('applicant-1')
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'applications/applicant-1'),
+      applicationRecord('applicant-1', { phone: '+233 24 000 0099', notes: 'Updated details' })
+    ));
+  });
+
+  it('keeps the email-MFA application path working', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('mfa-applicant');
+    await assertSucceeds(setDoc(
+      doc(db, 'users/mfa-applicant'),
+      pendingProfileRecord('mfa-applicant')
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'applications/mfa-applicant'),
+      applicationRecord('mfa-applicant')
+    ));
+  });
+
+  it('rejects unverified users and unauthenticated writes', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    for (const claims of [{}, { email_verified: false }]) {
+      const db = authenticatedDb('unverified-1', claims);
+      await assertFails(setDoc(
+        doc(db, 'users/unverified-1'),
+        pendingProfileRecord('unverified-1')
+      ));
+      await assertFails(setDoc(
+        doc(db, 'applications/unverified-1'),
+        applicationRecord('unverified-1')
+      ));
+    }
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(setDoc(
+      doc(anonDb, 'users/anon-1'),
+      pendingProfileRecord('anon-1')
+    ));
+    await assertFails(setDoc(
+      doc(anonDb, 'applications/anon-1'),
+      applicationRecord('anon-1')
+    ));
+  });
+
+  it('rejects cross-user writes and application ids that do not match the uid', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('applicant-2', { email_verified: true });
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-9'),
+      pendingProfileRecord('applicant-9')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-2'),
+      pendingProfileRecord('applicant-9')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-9'),
+      applicationRecord('applicant-9')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/arbitrary-id'),
+      applicationRecord('applicant-2')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-2'),
+      applicationRecord('applicant-9')
+    ));
+  });
+
+  it('rejects privilege fields, non-pending status and oversized or unknown application fields', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('applicant-3', { email_verified: true });
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-3'),
+      pendingProfileRecord('applicant-3', { role: 'staff' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-3'),
+      pendingProfileRecord('applicant-3', { memberStatus: 'active' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-3'),
+      pendingProfileRecord('applicant-3', { tier: 'free' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-3'),
+      pendingProfileRecord('applicant-3', { isAdmin: true })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-3'),
+      applicationRecord('applicant-3', { role: 'staff' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-3'),
+      applicationRecord('applicant-3', { status: 'active' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-3'),
+      applicationRecord('applicant-3', { isAdmin: true })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-3'),
+      applicationRecord('applicant-3', { notes: 'x'.repeat(601) })
+    ));
+  });
+
+  it('rejects privilege escalation when updating an existing pending profile or application', async () => {
+    const { setDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('applicant-6', { email_verified: true });
+    await assertSucceeds(setDoc(
+      doc(db, 'users/applicant-6'),
+      pendingProfileRecord('applicant-6')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-6'),
+      pendingProfileRecord('applicant-6', { role: 'staff' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'users/applicant-6'),
+      pendingProfileRecord('applicant-6', { memberStatus: 'active' })
+    ));
+    await assertSucceeds(setDoc(
+      doc(db, 'applications/applicant-6'),
+      applicationRecord('applicant-6')
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-6'),
+      applicationRecord('applicant-6', { status: 'approved' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-6'),
+      applicationRecord('applicant-6', { role: 'staff' })
+    ));
+    await assertFails(setDoc(
+      doc(db, 'applications/applicant-6'),
+      applicationRecord('applicant-6', { uid: 'victim-1' })
+    ));
+  });
+
+  it('blocks verified applicants from member, dues, contact and load claim data', async () => {
+    const { getDoc, setDoc, updateDoc, doc } = await import('firebase/firestore');
+    const db = authenticatedDb('applicant-5', { email_verified: true });
+    await assertFails(getDoc(doc(db, 'members/member-1')));
+    await assertFails(getDoc(doc(db, 'users/member-1')));
+    await assertFails(getDoc(doc(db, 'dues/member-dues')));
+    await assertFails(getDoc(doc(db, 'loadContacts/load-claimed')));
+    await assertFails(getDoc(doc(db, 'applications/victim-1')));
+    await assertFails(updateDoc(doc(db, 'applications/victim-1'), { notes: 'Tampered' }));
+    await assertFails(setDoc(doc(db, 'dues/forged-applicant-dues'), {
+      reference: 'DUE-FORGED-APP',
+      memberId: 'applicant-5',
+      memberName: 'Applicant Five',
+      period: '2026-03',
+      amount: 1,
+      dueDate: '2026-03-31',
+      status: 'paid',
+      paidAt: '2026-12-01T00:00:00.000Z',
+      method: 'momo',
+      note: ''
+    }));
+    await assertFails(updateDoc(doc(db, 'loads/load-open'), {
+      status: 'filled',
+      filledBy: 'Applicant Five',
+      filledById: 'applicant-5',
+      filledAt: '2026-12-01T00:00:00.000Z'
+    }));
+    await assertFails(setDoc(
+      doc(db, 'fleet/applicant-5'),
+      { ...fleetRecord(), memberId: 'applicant-5' }
+    ));
   });
 });
 

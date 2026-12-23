@@ -143,7 +143,7 @@ export default function Events() {
               {account.label}
             </Link>
           ) : (
-            <Link to="/membership" className="btn btn-outline">Join to attend</Link>
+            <Link to="/apply" className="btn btn-outline">Join to attend</Link>
           )}
         </div>
       </PageHero>
