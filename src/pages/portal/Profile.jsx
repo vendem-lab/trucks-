@@ -95,6 +95,30 @@ export default function Profile() {
     setSaved(false);
   };
 
+  const handlePhotoSave = async () => {
+    setPhotoBusy(true);
+    setPhotoError('');
+    try {
+      if (photo) {
+        await saveFleetPhoto(member.id, photo);
+      } else {
+        await removeFleetPhoto(member.id);
+      }
+      setSavedPhoto(photo);
+      setPhotoTouched(false);
+      push(
+        photo
+          ? 'Your vehicle photo is now public in the fleet directory.'
+          : 'Your public vehicle photo has been removed.',
+        'success'
+      );
+    } catch (error) {
+      setPhotoError(error.message || 'Could not publish your vehicle photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     const next = {};
@@ -259,8 +283,18 @@ export default function Profile() {
                     Remove
                   </button>
                 )}
+                {photo !== savedPhoto && (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handlePhotoSave}
+                    disabled={photoBusy || !canPublishPhoto || listingHidden}
+                  >
+                    {photo ? 'Publish photo' : 'Remove published photo'}
+                  </button>
+                )}
               </div>
-              {photoBusy && <span className="field-hint">Preparing your photo…</span>}
+              {photoBusy && <span className="field-hint">Preparing or publishing your photo…</span>}
               {photoError && <span className="field-error">{photoError}</span>}
               {!canPublishPhoto && (
                 <span className="field-hint">
