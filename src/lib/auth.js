@@ -203,7 +203,10 @@ export function subscribeToAuth(callback) {
 
     try {
       const token = await user.getIdTokenResult();
-      if (token.claims.emailMfa !== true && !isBootstrapStaffEmail(user.email)) {
+      const signedIn = token.claims.emailMfa === true
+        || token.claims.email_verified === true
+        || isBootstrapStaffEmail(user.email);
+      if (!signedIn) {
         callback(null);
         return;
       }
@@ -279,6 +282,51 @@ export async function completeEmailMfa(challenge, code) {
   return loadAccountSession(credential.user, { rejectPending: true });
 }
 
+async function beginVerifiedSignIn(user) {
+  if (isBootstrapStaffEmail(user.email)) {
+    return loadAccountSession(user, { rejectPending: true });
+  }
+
+  const token = await user.getIdTokenResult(true);
+  if (token.claims.emailMfa === true || token.claims.email_verified === true) {
+    return loadAccountSession(user, { rejectPending: true });
+  }
+
+  await sendEmailVerification(user);
+  return { verificationRequired: true, email: user.email || '' };
+}
+
+export async function resendSignInVerification() {
+  if (DEMO_MODE) throw new Error('Email verification is not available in demo mode.');
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in again to request a new verification email.');
+
+  const token = await user.getIdTokenResult(true);
+  if (token.claims.emailMfa === true
+    || token.claims.email_verified === true
+    || isBootstrapStaffEmail(user.email)) {
+    return { alreadyVerified: true };
+  }
+  await sendEmailVerification(user);
+  return { sent: true };
+}
+
+export async function completeSignInVerification() {
+  if (DEMO_MODE) throw new Error('Email verification is not available in demo mode.');
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in again to verify your email.');
+
+  await user.reload();
+  const token = await user.getIdTokenResult(true);
+  const verified = token.claims.emailMfa === true
+    || token.claims.email_verified === true
+    || isBootstrapStaffEmail(user.email);
+  if (!verified) return { verified: false };
+
+  const session = await loadAccountSession(user, { rejectPending: true });
+  return { verified: true, session };
+}
+
 export async function signIn(email, password) {
   if (DEMO_MODE) {
     const value = String(email || '').trim().toLowerCase();
@@ -321,12 +369,7 @@ export async function signIn(email, password) {
   );
 
   try {
-    if (isBootstrapStaffEmail(credential.user.email)) {
-      return await loadAccountSession(credential.user, { rejectPending: true });
-    }
-    const challenge = await requestEmailMfaChallenge(credential.user);
-    await firebaseSignOut(firebaseAuth);
-    return { mfaRequired: true, challenge };
+    return await beginVerifiedSignIn(credential.user);
   } catch (error) {
     await firebaseSignOut(firebaseAuth).catch(() => {});
     throw error;
@@ -341,12 +384,7 @@ export async function signInWithGoogle() {
   provider.setCustomParameters({ prompt: 'select_account' });
   const credential = await signInWithPopup(firebaseAuth, provider);
   try {
-    if (isBootstrapStaffEmail(credential.user.email)) {
-      return await loadAccountSession(credential.user, { rejectPending: true });
-    }
-    const challenge = await requestEmailMfaChallenge(credential.user);
-    await firebaseSignOut(firebaseAuth);
-    return { mfaRequired: true, challenge };
+    return await beginVerifiedSignIn(credential.user);
   } catch (error) {
     await firebaseSignOut(firebaseAuth).catch(() => {});
     throw error;

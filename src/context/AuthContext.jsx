@@ -3,6 +3,8 @@ import { AuthContext } from './authContext.js';
 import {
   beginEmailMfa,
   completeEmailMfa,
+  completeSignInVerification,
+  resendSignInVerification,
   signIn,
   signInWithGoogle,
   signOut,
@@ -12,6 +14,7 @@ import {
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
   const [pendingMfa, setPendingMfa] = useState(null);
+  const [pendingVerification, setPendingVerification] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState('');
 
@@ -27,11 +30,18 @@ export function AuthProvider({ children }) {
     setAuthError('');
     try {
       const next = await signIn(email, password);
+      if (next.verificationRequired) {
+        setSession(null);
+        setPendingMfa(null);
+        setPendingVerification({ email: next.email });
+        return { ok: true, verificationRequired: true };
+      }
       if (next.mfaRequired) {
         setSession(null);
         setPendingMfa(next.challenge);
         return { ok: true, mfaRequired: true };
       }
+      setPendingVerification(null);
       setSession(next);
       return { ok: true, session: next };
     } catch (error) {
@@ -50,11 +60,18 @@ export function AuthProvider({ children }) {
     setAuthError('');
     try {
       const next = await signInWithGoogle();
+      if (next.verificationRequired) {
+        setSession(null);
+        setPendingMfa(null);
+        setPendingVerification({ email: next.email });
+        return { ok: true, verificationRequired: true };
+      }
       if (next.mfaRequired) {
         setSession(null);
         setPendingMfa(next.challenge);
         return { ok: true, mfaRequired: true };
       }
+      setPendingVerification(null);
       setSession(next);
       return { ok: true, session: next };
     } catch (error) {
@@ -109,10 +126,50 @@ export function AuthProvider({ children }) {
     setAuthError('');
   }, []);
 
+  const resendVerification = useCallback(async () => {
+    setAuthError('');
+    try {
+      const result = await resendSignInVerification();
+      return { ok: true, ...result };
+    } catch (error) {
+      const message = error.message || 'Could not send the verification email.';
+      setAuthError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  const checkVerification = useCallback(async () => {
+    setAuthError('');
+    try {
+      const result = await completeSignInVerification();
+      if (!result.verified) {
+        const message = 'We could not see a verified email yet. Open the link in your inbox, then try again.';
+        setAuthError(message);
+        return { ok: false, error: message };
+      }
+      setPendingVerification(null);
+      setSession(result.session);
+      return { ok: true, session: result.session };
+    } catch (error) {
+      const message = error.message || 'Could not check your email verification.';
+      if (/awaiting office approval/i.test(message)) setPendingVerification(null);
+      setAuthError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  const cancelVerification = useCallback(async () => {
+    await signOut();
+    setSession(null);
+    setPendingVerification(null);
+    setAuthError('');
+  }, []);
+
   const logout = useCallback(async () => {
     await signOut();
     setSession(null);
     setPendingMfa(null);
+    setPendingVerification(null);
     setAuthError('');
   }, []);
 
@@ -120,6 +177,7 @@ export function AuthProvider({ children }) {
     () => ({
       session,
       pendingMfa,
+      pendingVerification,
       authLoading,
       authError,
       login,
@@ -127,9 +185,27 @@ export function AuthProvider({ children }) {
       beginMfa,
       verifyMfa,
       cancelMfa,
+      resendVerification,
+      checkVerification,
+      cancelVerification,
       logout
     }),
-    [session, pendingMfa, authLoading, authError, login, loginWithGoogle, beginMfa, verifyMfa, cancelMfa, logout]
+    [
+      session,
+      pendingMfa,
+      pendingVerification,
+      authLoading,
+      authError,
+      login,
+      loginWithGoogle,
+      beginMfa,
+      verifyMfa,
+      cancelMfa,
+      resendVerification,
+      checkVerification,
+      cancelVerification,
+      logout
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -10,6 +10,7 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null
         && (request.auth.token.get('emailMfa', false) == true
+          || request.auth.token.get('email_verified', false) == true
           || isBootstrapAdminEmail());
     }
     function userDoc(uid) { return /databases/$(database)/documents/users/$(uid); }

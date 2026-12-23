@@ -297,6 +297,28 @@ describe('private shipper contact rules', () => {
     await assertFails(getDoc(doc(db, 'loadContacts/load-claimed')));
   });
 
+  it('allows verified-email staff and active members into their permitted areas', async () => {
+    const { getDoc, doc } = await import('firebase/firestore');
+    const staffDb = authenticatedDb('staff-1', { email_verified: true });
+    await assertSucceeds(getDoc(doc(staffDb, 'users/member-1')));
+    await assertSucceeds(getDoc(doc(staffDb, 'loadContacts/load-claimed')));
+
+    const memberDb = authenticatedDb('member-1', { email_verified: true });
+    await assertSucceeds(getDoc(doc(memberDb, 'users/member-1')));
+    await assertSucceeds(getDoc(doc(memberDb, 'members/member-1')));
+  });
+
+  it('keeps unverified tokens and pending accounts restricted', async () => {
+    const { getDoc, doc } = await import('firebase/firestore');
+    for (const uid of ['member-1', 'staff-1']) {
+      const db = authenticatedDb(uid, { email_verified: false });
+      await assertFails(getDoc(doc(db, 'users/member-1')));
+      await assertFails(getDoc(doc(db, 'loadContacts/load-claimed')));
+    }
+    const pendingDb = authenticatedDb('pending-1', { email_verified: true });
+    await assertFails(getDoc(doc(pendingDb, 'loadContacts/load-claimed')));
+  });
+
   it('keeps MFA challenge records inaccessible to clients', async () => {
     const { getDoc, setDoc, doc } = await import('firebase/firestore');
     const db = authenticatedDb('member-1');

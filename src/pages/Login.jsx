@@ -3,7 +3,6 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo.jsx';
 import Field from '../components/Field.jsx';
 import GoogleButton from '../components/GoogleButton.jsx';
-import EmailMfaForm from '../components/EmailMfaForm.jsx';
 import AssistantWidget from '../components/AssistantWidget.jsx';
 import Icon from '../components/Icon.jsx';
 import { BRAND, DEMO_MODE } from '../config.js';
@@ -13,13 +12,14 @@ import { useToast } from '../context/ToastContext.jsx';
 export default function Login() {
   const {
     session,
-    pendingMfa,
+    pendingVerification,
     authLoading,
     authError,
     login,
     loginWithGoogle,
-    verifyMfa,
-    cancelMfa
+    resendVerification,
+    checkVerification,
+    cancelVerification
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,7 +27,8 @@ export default function Login() {
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [mfaBusy, setMfaBusy] = useState(false);
+  const [checkBusy, setCheckBusy] = useState(false);
+  const [resendBusy, setResendBusy] = useState(false);
 
   const requested = location.state?.from || '';
   const fallback = session?.role === 'staff' ? '/admin' : '/portal';
@@ -63,8 +64,8 @@ export default function Login() {
       setError(result.error);
       return;
     }
-    if (result.mfaRequired) {
-      push('A sign-in code has been sent to your email.', 'success');
+    if (result.verificationRequired) {
+      push('Verification link sent. Check your email.', 'success');
       return;
     }
     const destination =
@@ -86,8 +87,8 @@ export default function Login() {
       setError(result.error);
       return;
     }
-    if (result.mfaRequired) {
-      push('A sign-in code has been sent to your email.', 'success');
+    if (result.verificationRequired) {
+      push('Verification link sent. Check your email.', 'success');
       return;
     }
     if (result.session.profileMissing) {
@@ -104,11 +105,12 @@ export default function Login() {
     navigate(destination, { replace: true });
   };
 
-  const handleMfaVerify = async (code) => {
-    setMfaBusy(true);
+  const handleCheckVerification = async () => {
+    if (checkBusy) return;
     setError('');
-    const result = await verifyMfa(code);
-    setMfaBusy(false);
+    setCheckBusy(true);
+    const result = await checkVerification();
+    setCheckBusy(false);
     if (!result.ok) {
       setError(result.error);
       return;
@@ -127,6 +129,28 @@ export default function Login() {
           : '/portal';
     push(`Welcome back, ${result.session.name}.`, 'success');
     navigate(destination, { replace: true });
+  };
+
+  const handleResendVerification = async () => {
+    if (resendBusy) return;
+    setError('');
+    setResendBusy(true);
+    const result = await resendVerification();
+    setResendBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    if (result.alreadyVerified) {
+      push('Your email is already verified. Continue below.', 'success');
+      return;
+    }
+    push('Verification email sent again.', 'success');
+  };
+
+  const handleCancelVerification = async () => {
+    await cancelVerification();
+    setError('');
   };
 
   return (
@@ -161,14 +185,43 @@ export default function Login() {
           <p>Use your union account. Applicants can access the member portal after office approval.</p>
           </div>
 
-          {pendingMfa ? (
-            <EmailMfaForm
-              email={pendingMfa.email}
-              error={error || authError}
-              busy={mfaBusy}
-              onVerify={handleMfaVerify}
-              onCancel={cancelMfa}
-            />
+          {pendingVerification ? (
+            <div className="auth-form">
+              <div>
+                <h3>Verify your email</h3>
+                <p>
+                  We sent a verification link to {pendingVerification.email}. Open it, then continue below.
+                </p>
+              </div>
+              {(error || authError) && (
+                <div className="form-error" role="alert">
+                  <Icon name="alert" size={16} /> {error || authError}
+                </div>
+              )}
+              <button
+                type="button"
+                className="btn btn-primary btn-block btn-lg"
+                onClick={handleCheckVerification}
+                disabled={checkBusy}
+              >
+                {checkBusy ? 'Checking…' : "I've verified — continue"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-block"
+                onClick={handleResendVerification}
+                disabled={resendBusy}
+              >
+                {resendBusy ? 'Sending…' : 'Resend verification email'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-block"
+                onClick={handleCancelVerification}
+              >
+                Back to sign in
+              </button>
+            </div>
           ) : <>
           <form onSubmit={handleSubmit} className="auth-form" noValidate>
             <Field label="Email" htmlFor="login-email" required>
