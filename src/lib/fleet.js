@@ -25,8 +25,10 @@ export function isDemoIllustration(photo) {
 }
 
 export function publicFleetFields(member, existing = null) {
-  const keepUploadedPhoto =
+  const existingUploadedPhoto =
     existing?.photo && !isDemoIllustration(existing.photo) ? existing.photo : '';
+  const cachedUploadedPhoto =
+    member.fleetPhoto && !isDemoIllustration(member.fleetPhoto) ? member.fleetPhoto : '';
   return {
     memberId: member.id,
     displayName: member.name || 'Union member',
@@ -35,7 +37,7 @@ export function publicFleetFields(member, existing = null) {
     city: member.city || '',
     tier: member.tier || 'independent',
     joinedAt: member.joinedAt || '',
-    photo: keepUploadedPhoto || photoForVehicleType(member.vehicleType),
+    photo: existingUploadedPhoto || cachedUploadedPhoto || photoForVehicleType(member.vehicleType),
     active: member.status === 'active',
     updatedAt: existing?.updatedAt || member.createdAt || new Date().toISOString()
   };

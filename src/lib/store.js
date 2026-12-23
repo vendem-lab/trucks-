@@ -208,6 +208,8 @@ export function startLiveStore(session = null) {
   }
 
   let pending = subscriptions.length;
+  let membersInitialSnapshotLoaded = false;
+  let fleetInitialSnapshotLoaded = false;
   const markLoaded = () => {
     pending -= 1;
     if (pending <= 0) {
@@ -221,14 +223,21 @@ export function startLiveStore(session = null) {
     return onSnapshot(
       source,
       (snapshot) => {
+        const isFirstSnapshot = firstSnapshot;
+        if (isFirstSnapshot) {
+          firstSnapshot = false;
+          if (stateKey === 'members') membersInitialSnapshotLoaded = true;
+          if (stateKey === 'fleet') fleetInitialSnapshotLoaded = true;
+        }
         if (isDoc) {
           state = { ...state, [stateKey]: snapshot.exists() ? snapshot.data() : {} };
         } else {
           state = { ...state, [stateKey]: snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() })) };
-          if (isStaff && stateKey === 'members') {
+          if (isStaff
+            && membersInitialSnapshotLoaded
+            && fleetInitialSnapshotLoaded
+            && (stateKey === 'members' || stateKey === 'fleet')) {
             syncPublicFleetRecords(state.members, state.fleet);
-            state = { ...state, fleet: publicFleetForState(state) };
-          } else if (isStaff && stateKey === 'fleet') {
             state = { ...state, fleet: publicFleetForState(state) };
           } else if (!isStaff && session?.uid) {
             const claimedIds = new Set(
@@ -247,8 +256,7 @@ export function startLiveStore(session = null) {
             syncClaimedContacts();
           }
         }
-        if (firstSnapshot) {
-          firstSnapshot = false;
+        if (isFirstSnapshot) {
           markLoaded();
         }
         listeners.forEach((listener) => listener());
