@@ -41,6 +41,16 @@ describe('monthly dues schedule', () => {
     ).id).toBe(first.id);
   });
 
+  it('accepts a selected due date for bulk manual invoices', () => {
+    expect(buildMonthlyDuesInvoice(
+      'member-2',
+      { tier: 'independent' },
+      '2027-01',
+      '2027-01-01T00:00:00.000Z',
+      '2027-01-15'
+    ).dueDate).toBe('2027-01-15');
+  });
+
   it('formats the scheduled date as a year-month period', () => {
     expect(duesPeriodAt(new Date(2027, 0, 1))).toBe('2027-01');
   });

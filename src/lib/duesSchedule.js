@@ -10,7 +10,13 @@ export function duesPeriodAt(date) {
   return `${year}-${month}`;
 }
 
-export function buildMonthlyDuesInvoice(memberId, member, period, createdAt) {
+export function buildMonthlyDuesInvoice(
+  memberId,
+  member,
+  period,
+  createdAt,
+  dueDate = `${period}-28`
+) {
   const amount = Object.hasOwn(MONTHLY_DUES_BY_TIER, member.tier)
     ? MONTHLY_DUES_BY_TIER[member.tier]
     : null;
@@ -28,7 +34,7 @@ export function buildMonthlyDuesInvoice(memberId, member, period, createdAt) {
     memberName: member.name || 'Member',
     period,
     amount,
-    dueDate: `${period}-28`,
+    dueDate,
     status: 'due',
     paidAt: '',
     method: '',

@@ -1702,9 +1702,11 @@ export async function addDues(payload) {
   });
 }
 
-export async function generateCurrentPeriodDues() {
+export async function generateDuesForPeriod(period, dueDate = `${period}-28`) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+    throw new Error('Choose a valid invoice period.');
+  }
   const now = new Date();
-  const period = duesPeriodAt(now);
   const createdAt = now.toISOString();
 
   if (DEMO_MODE) {
@@ -1716,7 +1718,13 @@ export async function generateCurrentPeriodDues() {
       (draft.members || [])
         .filter((member) => member.status === 'active' && !invoicedMembers.has(member.id))
         .forEach((member) => {
-          draft.dues.unshift(buildMonthlyDuesInvoice(member.id, member, period, createdAt));
+          draft.dues.unshift(buildMonthlyDuesInvoice(
+            member.id,
+            member,
+            period,
+            createdAt,
+            dueDate
+          ));
           createdCount += 1;
         });
       return createdCount;
@@ -1741,7 +1749,8 @@ export async function generateCurrentPeriodDues() {
           memberId,
           memberSnapshot.data(),
           period,
-          createdAt
+          createdAt,
+          dueDate
         );
         const invoiceRef = doc(firebaseDb, 'dues', invoice.id);
         const { id: _invoiceId, ...invoiceData } = invoice;
@@ -1765,6 +1774,10 @@ export async function generateCurrentPeriodDues() {
     throw new Error(`Could not generate ${failures.length} monthly dues invoice(s) for ${period}.`);
   }
   return createdCount;
+}
+
+export function generateCurrentPeriodDues() {
+  return generateDuesForPeriod(duesPeriodAt(new Date()));
 }
 
 export function markDuesPaid(id, method = 'momo') {

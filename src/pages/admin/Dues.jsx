@@ -12,6 +12,7 @@ import {
   addDues,
   deleteDues,
   generateCurrentPeriodDues,
+  generateDuesForPeriod,
   markDuesPaid,
   setDuesStatus,
   useStore
@@ -48,6 +49,7 @@ export default function DuesAdmin() {
   const [payMethod, setPayMethod] = useState('momo');
   const [deleteId, setDeleteId] = useState(null);
   const [smsInvoiceId, setSmsInvoiceId] = useState(null);
+  const [bulkCreating, setBulkCreating] = useState(false);
   const generatedPeriod = useRef('');
 
   useEffect(() => {
@@ -169,6 +171,28 @@ export default function DuesAdmin() {
     }
     push(`Invoice ${invoice.reference} created.`, 'success');
     setFormOpen(false);
+  };
+
+  const handleCreateForAll = async () => {
+    if (!form.period || !form.dueDate) {
+      push('Choose an invoice period and due date.', 'error');
+      return;
+    }
+    setBulkCreating(true);
+    try {
+      const createdCount = await generateDuesForPeriod(form.period, form.dueDate);
+      push(
+        createdCount
+          ? `${createdCount} invoices created for active members.`
+          : `No new invoices were needed for ${formatPeriod(form.period)}.`,
+        'success'
+      );
+      setFormOpen(false);
+    } catch (error) {
+      push(error.message || 'Could not create invoices for all active members.', 'error');
+    } finally {
+      setBulkCreating(false);
+    }
   };
 
   const handlePay = async () => {
@@ -387,7 +411,9 @@ export default function DuesAdmin() {
         footer={
           <>
             <button type="button" className="btn btn-ghost" onClick={() => setFormOpen(false)}>Cancel</button>
-            <button type="submit" form="dues-form" className="btn btn-primary">Create invoice</button>
+            <button type="submit" form="dues-form" className="btn btn-primary" disabled={bulkCreating}>
+              Create invoice
+            </button>
           </>
         }
       >
@@ -441,6 +467,23 @@ export default function DuesAdmin() {
           <Field label="Note" htmlFor="dues-note">
             <textarea id="dues-note" rows="2" value={form.note} onChange={update('note')} placeholder="Optional note for the member record…" />
           </Field>
+          <div className="inline-note inline-note-info">
+            <Icon name="users" size={16} />
+            <span>
+              Or create invoices for all active members. Amounts use each member’s tier, the
+              selected due date applies to everyone, new invoices are marked due, and members
+              already invoiced for this period are skipped.
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-outline btn-block"
+            onClick={handleCreateForAll}
+            disabled={bulkCreating}
+          >
+            <Icon name="users" size={16} />
+            {bulkCreating ? 'Creating invoices…' : 'Create invoices for all active members'}
+          </button>
         </form>
       </Modal>
 
