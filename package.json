@@ -9,10 +9,11 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:rules": "firebase emulators:exec --only firestore \"vitest run test/firestore.rules.spec.js\""
+    "test:rules": "firebase emulators:exec --only firestore \"vitest run --config vite.rules.config.js\""
   },
   "dependencies": {
     "firebase": "^13.1.0",
+    "firebase-admin": "^13.0.0",
     "jose": "^6.2.17",
     "react": "19.3.1",
     "react-dom": "19.3.1",

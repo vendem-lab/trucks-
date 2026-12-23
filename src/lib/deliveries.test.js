@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDeliveryRecord,
+  createLoadReference,
   deliveryOutcomeLabel,
   isValidLoadReference,
   normalizeEmail,
@@ -62,8 +63,20 @@ describe('load references and email normalisation', () => {
   it('accepts only load references', () => {
     expect(isValidLoadReference('LD-2026-1049')).toBe(true);
     expect(isValidLoadReference('ld-2026-1049')).toBe(true);
+    expect(isValidLoadReference('LD-2026-K7M2Q9X4')).toBe(true);
     expect(isValidLoadReference('LR-2026-1049')).toBe(false);
     expect(isValidLoadReference('LD-2026')).toBe(false);
+    expect(isValidLoadReference(`LD-${'A'.repeat(41)}`)).toBe(false);
+  });
+
+  it('generates an unguessable random load reference', () => {
+    const first = createLoadReference(new Date('2026-05-01T00:00:00.000Z'));
+    const second = createLoadReference(new Date('2026-05-01T00:00:00.000Z'));
+    expect(first).toMatch(/^LD-2026-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{10}$/);
+    expect(second).toMatch(/^LD-2026-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{10}$/);
+    expect(first).not.toBe(second);
+    expect(first).not.toContain(String(Date.now()));
+    expect(isValidLoadReference(first)).toBe(true);
   });
 
   it('normalises email addresses for comparison', () => {

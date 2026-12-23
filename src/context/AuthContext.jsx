@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthContext } from './authContext.js';
-import { signIn, signInWithGoogle, signOut, subscribeToAuth } from '../lib/auth.js';
+import {
+  beginEmailMfa,
+  completeEmailMfa,
+  signIn,
+  signInWithGoogle,
+  signOut,
+  subscribeToAuth
+} from '../lib/auth.js';
 
 export function AuthProvider({ children }) {
   const [session, setSession] = useState(null);
+  const [pendingMfa, setPendingMfa] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState('');
 
@@ -19,6 +27,11 @@ export function AuthProvider({ children }) {
     setAuthError('');
     try {
       const next = await signIn(email, password);
+      if (next.mfaRequired) {
+        setSession(null);
+        setPendingMfa(next.challenge);
+        return { ok: true, mfaRequired: true };
+      }
       setSession(next);
       return { ok: true, session: next };
     } catch (error) {
@@ -37,6 +50,11 @@ export function AuthProvider({ children }) {
     setAuthError('');
     try {
       const next = await signInWithGoogle();
+      if (next.mfaRequired) {
+        setSession(null);
+        setPendingMfa(next.challenge);
+        return { ok: true, mfaRequired: true };
+      }
       setSession(next);
       return { ok: true, session: next };
     } catch (error) {
@@ -57,15 +75,61 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const beginMfa = useCallback(async (purpose = 'login') => {
+    setAuthError('');
+    try {
+      const challenge = await beginEmailMfa(purpose);
+      setSession(null);
+      setPendingMfa(challenge);
+      return { ok: true, challenge };
+    } catch (error) {
+      const message = error.message || 'Could not send a verification code.';
+      setAuthError(message);
+      return { ok: false, error: message };
+    }
+  }, []);
+
+  const verifyMfa = useCallback(async (code, challenge = pendingMfa) => {
+    setAuthError('');
+    if (!challenge) return { ok: false, error: 'Start sign-in again to request a new code.' };
+    try {
+      const next = await completeEmailMfa(challenge, code);
+      setSession(next);
+      setPendingMfa(null);
+      return { ok: true, session: next, purpose: challenge.purpose };
+    } catch (error) {
+      const message = error.message || 'Could not verify the code.';
+      setAuthError(message);
+      return { ok: false, error: message };
+    }
+  }, [pendingMfa]);
+
+  const cancelMfa = useCallback(() => {
+    setPendingMfa(null);
+    setAuthError('');
+  }, []);
+
   const logout = useCallback(async () => {
     await signOut();
     setSession(null);
+    setPendingMfa(null);
     setAuthError('');
   }, []);
 
   const value = useMemo(
-    () => ({ session, authLoading, authError, login, loginWithGoogle, logout }),
-    [session, authLoading, authError, login, loginWithGoogle, logout]
+    () => ({
+      session,
+      pendingMfa,
+      authLoading,
+      authError,
+      login,
+      loginWithGoogle,
+      beginMfa,
+      verifyMfa,
+      cancelMfa,
+      logout
+    }),
+    [session, pendingMfa, authLoading, authError, login, loginWithGoogle, beginMfa, verifyMfa, cancelMfa, logout]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

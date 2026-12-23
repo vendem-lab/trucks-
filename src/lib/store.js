@@ -2,12 +2,13 @@ import { useSyncExternalStore } from 'react';
 import { buildSeed } from './seed.js';
 import { buildDemoFleet, demoFleetEntry, isDemoIllustration, publicFleetFields } from './fleet.js';
 import { buildLoadFromRequest, contactFromLoadRequest, validateLoadRequest } from './loadRequests.js';
-import { buildDeliveryRecord, normalizeEmail } from './deliveries.js';
+import { buildDeliveryRecord, createLoadReference, normalizeEmail } from './deliveries.js';
 import {
   addDoc,
   collection,
   deleteDoc,
   doc,
+  getDoc,
   getDocs,
   onSnapshot,
   query,
@@ -142,9 +143,51 @@ export function startLiveStore(session = null) {
 
   const isStaff = session?.role === 'staff';
   const privateCollections = ['members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'];
+  // Members never subscribe to the whole loadContacts collection. They fetch
+  // only the contact document for a load they have claimed.
   const allowedCollections = isStaff
     ? [...COLLECTIONS, 'applications', 'registrations', 'deliveries', 'deliveryConfirmations']
-    : ['loads', 'news', 'events', 'fleet', ...(session?.memberId ? ['loadContacts', 'members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'] : [])];
+    : ['loads', 'news', 'events', 'fleet', ...(session?.memberId ? ['members', 'dues', 'alerts', 'applications', 'registrations', 'deliveries'] : [])];
+
+  let disposed = false;
+  const fetchingContacts = new Set();
+
+  const syncClaimedContacts = () => {
+    if (disposed || isStaff || !session?.uid) return;
+    const memberIsActive = (state.members || []).some(
+      (entry) => (entry.id === session.uid || entry.uid === session.uid) && entry.status === 'active'
+    );
+    if (!memberIsActive) return;
+    const claimedIds = new Set(
+      (state.loads || [])
+        .filter((load) => load.filledById === session.uid)
+        .map((load) => load.id)
+    );
+    for (const loadId of claimedIds) {
+      if (fetchingContacts.has(loadId)) continue;
+      if ((state.loadContacts || []).some((entry) => (entry.loadId || entry.id) === loadId)) continue;
+      fetchingContacts.add(loadId);
+      getDoc(doc(firebaseDb, 'loadContacts', loadId))
+        .then((snapshot) => {
+          if (disposed || !snapshot.exists()) return;
+          const stillClaimed = (state.loads || []).some(
+            (load) => load.id === loadId && load.filledById === session.uid
+          );
+          if (!stillClaimed) return;
+          const contact = { id: snapshot.id, ...snapshot.data() };
+          state = {
+            ...state,
+            loadContacts: [
+              contact,
+              ...(state.loadContacts || []).filter((entry) => (entry.loadId || entry.id) !== loadId)
+            ]
+          };
+          listeners.forEach((listener) => listener());
+        })
+        .catch(() => {})
+        .finally(() => fetchingContacts.delete(loadId));
+    }
+  };
 
   const subscriptions = allowedCollections.map((name) => {
     const ref = collection(firebaseDb, name);
@@ -186,6 +229,21 @@ export function startLiveStore(session = null) {
             state = { ...state, fleet: publicFleetForState(state) };
           } else if (isStaff && stateKey === 'fleet') {
             state = { ...state, fleet: publicFleetForState(state) };
+          } else if (!isStaff && session?.uid) {
+            const claimedIds = new Set(
+              (state.loads || [])
+                .filter((load) => load.filledById === session.uid)
+                .map((load) => load.id)
+            );
+            if (stateKey === 'loads') {
+              state = {
+                ...state,
+                loadContacts: (state.loadContacts || []).filter((entry) =>
+                  claimedIds.has(entry.loadId || entry.id)
+                )
+              };
+            }
+            syncClaimedContacts();
           }
         }
         if (firstSnapshot) {
@@ -206,7 +264,10 @@ export function startLiveStore(session = null) {
     );
   });
 
-  liveUnsubscribe = () => unsubs.forEach((unsubscribe) => unsubscribe());
+  liveUnsubscribe = () => {
+    disposed = true;
+    unsubs.forEach((unsubscribe) => unsubscribe());
+  };
   return liveUnsubscribe;
 }
 
@@ -842,7 +903,7 @@ export async function addLoad(payload) {
   const contact = loadContactRecord(id, payload);
 
   if (!DEMO_MODE) {
-    load.reference = `LD-${Date.now()}`;
+    load.reference = createLoadReference();
     const { id: _id, ...data } = load;
     const batch = writeBatch(firebaseDb);
     batch.set(doc(firebaseDb, 'loads', id), data);
@@ -988,9 +1049,24 @@ export function claimLoad(loadId, member) {
         filledById: uid,
         filledAt
       };
-    }).then((updated) => {
+    }).then(async (updated) => {
       if (!updated) return null;
-      state = { ...state, loads: state.loads.map((entry) => entry.id === loadId ? updated : entry) };
+      let contact = null;
+      try {
+        const contactSnapshot = await getDoc(doc(firebaseDb, 'loadContacts', loadId));
+        if (contactSnapshot.exists()) {
+          contact = { id: contactSnapshot.id, ...contactSnapshot.data() };
+        }
+      } catch {
+        // The load is claimed; the contact will be retried on the next load sync.
+      }
+      state = {
+        ...state,
+        loads: state.loads.map((entry) => entry.id === loadId ? updated : entry),
+        loadContacts: contact
+          ? [contact, ...(state.loadContacts || []).filter((entry) => (entry.loadId || entry.id) !== loadId)]
+          : (state.loadContacts || [])
+      };
       listeners.forEach((listener) => listener());
       return updated;
     });
@@ -1219,11 +1295,11 @@ export async function submitDeliveryConfirmation(payload) {
       createdAt
     };
     try {
-      const saved = await addDoc(collection(firebaseDb, 'deliveryConfirmations'), record);
-      return { id: saved.id, ...record, load };
+      await setDoc(doc(firebaseDb, 'deliveryConfirmations', load.id), record);
+      return { id: load.id, ...record, load };
     } catch (error) {
       if (error?.code === 'permission-denied') {
-        throw new Error('That reference and email did not match our records.');
+        throw new Error('That reference and email did not match our records, or this load already has a confirmation on file.');
       }
       throw error;
     }
@@ -1238,12 +1314,15 @@ export async function submitDeliveryConfirmation(payload) {
         'We could not find a delivered load with that reference yet. Check the reference and try again.'
       );
     }
+    if ((draft.deliveryConfirmations || []).some((entry) => entry.loadId === load.id)) {
+      throw new Error('This load already has a confirmation on file.');
+    }
     const contact = loadContactFrom(draft, load.id);
     if (!contact || normalizeEmail(contact.contactEmail) !== contactEmail) {
       throw new Error('That reference and email did not match our records.');
     }
     const record = {
-      id: uid('dc'),
+      id: load.id,
       loadId: load.id,
       loadReference: load.reference,
       outcome,
@@ -1350,18 +1429,14 @@ export async function acceptDeliveryConfirmation(id, reviewer) {
   });
 }
 
-export function dismissDeliveryConfirmation(id, reviewer) {
-  const reviewedAt = new Date().toISOString();
-  const reviewedBy = String(reviewer || 'Union staff').trim() || 'Union staff';
-  const patch = { status: 'dismissed', reviewedAt, reviewedBy };
-
+export function dismissDeliveryConfirmation(id) {
   if (!DEMO_MODE) {
-    return updateDoc(doc(firebaseDb, 'deliveryConfirmations', id), patch).then(() => {
+    // Removing the confirmation frees the one-confirmation slot so the shipper
+    // can submit a corrected response after staff review.
+    return deleteDoc(doc(firebaseDb, 'deliveryConfirmations', id)).then(() => {
       state = {
         ...state,
-        deliveryConfirmations: state.deliveryConfirmations.map((entry) =>
-          entry.id === id ? { ...entry, ...patch } : entry
-        )
+        deliveryConfirmations: (state.deliveryConfirmations || []).filter((entry) => entry.id !== id)
       };
       listeners.forEach((listener) => listener());
       return true;
@@ -1369,9 +1444,7 @@ export function dismissDeliveryConfirmation(id, reviewer) {
   }
 
   return commit((draft) => {
-    const confirmation = (draft.deliveryConfirmations || []).find((entry) => entry.id === id);
-    if (!confirmation) return false;
-    Object.assign(confirmation, patch);
+    draft.deliveryConfirmations = (draft.deliveryConfirmations || []).filter((entry) => entry.id !== id);
     return true;
   });
 }
@@ -1452,7 +1525,7 @@ export async function approveLoadRequest(id, reviewer, overrides = {}) {
 
     const load = {
       id: uid('load'),
-      reference: `LD-${Date.now()}`,
+      reference: createLoadReference(),
       ...buildLoadFromRequest(request, overrides)
     };
     const contact = loadContactRecord(load.id, contactFromLoadRequest(request));

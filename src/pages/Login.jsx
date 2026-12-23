@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Logo from '../components/Logo.jsx';
 import Field from '../components/Field.jsx';
 import GoogleButton from '../components/GoogleButton.jsx';
+import EmailMfaForm from '../components/EmailMfaForm.jsx';
 import AssistantWidget from '../components/AssistantWidget.jsx';
 import Icon from '../components/Icon.jsx';
 import { BRAND, DEMO_MODE } from '../config.js';
@@ -10,13 +11,23 @@ import { useAuth } from '../context/authContext.js';
 import { useToast } from '../context/ToastContext.jsx';
 
 export default function Login() {
-  const { session, authLoading, authError, login, loginWithGoogle } = useAuth();
+  const {
+    session,
+    pendingMfa,
+    authLoading,
+    authError,
+    login,
+    loginWithGoogle,
+    verifyMfa,
+    cancelMfa
+  } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const { push } = useToast();
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
 
   const requested = location.state?.from || '';
   const fallback = session?.role === 'staff' ? '/admin' : '/portal';
@@ -46,9 +57,14 @@ export default function Login() {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    setError('');
     const result = await login(form.email, form.password);
     if (!result.ok) {
       setError(result.error);
+      return;
+    }
+    if (result.mfaRequired) {
+      push('A sign-in code has been sent to your email.', 'success');
       return;
     }
     const destination =
@@ -70,6 +86,10 @@ export default function Login() {
       setError(result.error);
       return;
     }
+    if (result.mfaRequired) {
+      push('A sign-in code has been sent to your email.', 'success');
+      return;
+    }
     if (result.session.profileMissing) {
       push('Complete your membership application to join the union.', 'success');
       navigate('/membership', { replace: true });
@@ -81,6 +101,31 @@ export default function Login() {
       ? requested
       : result.session.role === 'staff' ? '/admin' : '/portal';
     push(`Welcome, ${result.session.name}.`, 'success');
+    navigate(destination, { replace: true });
+  };
+
+  const handleMfaVerify = async (code) => {
+    setMfaBusy(true);
+    setError('');
+    const result = await verifyMfa(code);
+    setMfaBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    if (result.session.profileMissing) {
+      navigate('/membership', { replace: true });
+      return;
+    }
+    const destination =
+      requested &&
+      ((result.session.role === 'staff' && requested.startsWith('/admin')) ||
+        (result.session.role === 'member' && requested.startsWith('/portal')))
+        ? requested
+        : result.session.role === 'staff'
+          ? '/admin'
+          : '/portal';
+    push(`Welcome back, ${result.session.name}.`, 'success');
     navigate(destination, { replace: true });
   };
 
@@ -116,6 +161,15 @@ export default function Login() {
           <p>Use your union account. Applicants can access the member portal after office approval.</p>
           </div>
 
+          {pendingMfa ? (
+            <EmailMfaForm
+              email={pendingMfa.email}
+              error={error || authError}
+              busy={mfaBusy}
+              onVerify={handleMfaVerify}
+              onCancel={cancelMfa}
+            />
+          ) : <>
           <form onSubmit={handleSubmit} className="auth-form" noValidate>
             <Field label="Email" htmlFor="login-email" required>
               <input
@@ -168,6 +222,7 @@ export default function Login() {
           <p className="auth-join">
             Not a member yet? <Link to="/membership">Apply to join the union</Link>
           </p>
+          </>}
         </div>
       </main>
 

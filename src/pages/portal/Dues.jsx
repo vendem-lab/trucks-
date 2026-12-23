@@ -6,7 +6,7 @@ import Modal from '../../components/Modal.jsx';
 import { PAYMENT_METHODS } from '../../config.js';
 import { useAuth } from '../../context/authContext.js';
 import { useToast } from '../../context/ToastContext.jsx';
-import { markDuesPaid, useStore } from '../../lib/store.js';
+import { useStore } from '../../lib/store.js';
 import { duesSummary, formatPeriod } from '../../lib/union.js';
 import { formatCurrency, formatDate } from '../../lib/format.js';
 
@@ -15,7 +15,6 @@ export default function Dues() {
   const state = useStore();
   const { push } = useToast();
   const [payTarget, setPayTarget] = useState(null);
-  const [method, setMethod] = useState('momo');
 
   const member = state.members.find((entry) => entry.id === session?.memberId);
 
@@ -34,21 +33,6 @@ export default function Dues() {
   const paidCount = invoices.filter((invoice) => invoice.status === 'paid').length;
 
   if (!member) return null;
-
-  const handlePay = async () => {
-    if (!payTarget) return;
-    try {
-      await markDuesPaid(payTarget.id, method);
-    } catch (error) {
-      push(error.message || 'Could not record the payment.', 'error');
-      return;
-    }
-    push(
-      `Payment of ${formatCurrency(payTarget.amount)} recorded for ${formatPeriod(payTarget.period)}.`,
-      'success'
-    );
-    setPayTarget(null);
-  };
 
   const downloadStatement = () => {
     const rows = [
@@ -128,7 +112,7 @@ export default function Dues() {
             </h2>
             <p>
               {summary.status === 'overdue'
-                ? 'Legal cover and some benefits are paused while the balance is outstanding. Pay now to restore your full membership.'
+                ? 'Legal cover and some benefits are paused while the balance is outstanding. Pay the union office to restore your full membership.'
                 : `You have ${summary.graceDays} days from the due date before legal cover pauses. Paying early keeps everything active.`}
             </p>
           </div>
@@ -138,12 +122,9 @@ export default function Dues() {
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                setPayTarget(summary.outstanding[0]);
-                setMethod('momo');
-              }}
+              onClick={() => setPayTarget(summary.outstanding[0])}
             >
-              <Icon name="banknote" size={16} /> Pay now
+              <Icon name="banknote" size={16} /> How to pay
             </button>
           </div>
         </section>
@@ -230,13 +211,10 @@ export default function Dues() {
                       <div className="table-actions">
                         <button
                           type="button"
-                          className="btn btn-primary btn-sm"
-                          onClick={() => {
-                            setPayTarget(invoice);
-                            setMethod('momo');
-                          }}
+                          className="btn btn-outline btn-sm"
+                          onClick={() => setPayTarget(invoice)}
                         >
-                          Pay
+                          How to pay
                         </button>
                       </div>
                     ) : (
@@ -261,7 +239,7 @@ export default function Dues() {
         <div className="dues-method-note">
           <Icon name="smartphone" size={16} />
           <span>
-            Payments are recorded instantly for the union office. No money moves through this site and
+            Payments are verified and recorded by the union office. No money moves through this site and
             no payment details are collected.
           </span>
         </div>
@@ -270,17 +248,12 @@ export default function Dues() {
       <Modal
         open={Boolean(payTarget)}
         onClose={() => setPayTarget(null)}
-        title="Record a dues payment"
+        title="How to pay your dues"
         subtitle={payTarget ? `${payTarget.reference} · ${formatPeriod(payTarget.period)}` : ''}
         footer={
-          <>
-            <button type="button" className="btn btn-ghost" onClick={() => setPayTarget(null)}>
-              Cancel
-            </button>
-            <button type="button" className="btn btn-primary" onClick={handlePay}>
-              <Icon name="check" size={15} /> Confirm payment
-            </button>
-          </>
+          <button type="button" className="btn btn-ghost" onClick={() => setPayTarget(null)}>
+            Close
+          </button>
         }
       >
         {payTarget && (
@@ -292,17 +265,7 @@ export default function Dues() {
             </div>
             <div className="dues-pay-methods">
               {PAYMENT_METHODS.map((option) => (
-                <label
-                  key={option.id}
-                  className={`dues-method ${method === option.id ? 'is-selected' : ''}`}
-                >
-                  <input
-                    type="radio"
-                    name="payment-method"
-                    value={option.id}
-                    checked={method === option.id}
-                    onChange={() => setMethod(option.id)}
-                  />
+                <div key={option.id} className="dues-method dues-method-static">
                   <span className="dues-method-icon">
                     <Icon
                       name={option.id === 'momo' ? 'smartphone' : option.id === 'bank' ? 'banknote' : 'building'}
@@ -310,12 +273,13 @@ export default function Dues() {
                     />
                   </span>
                   <span>{option.label}</span>
-                </label>
+                </div>
               ))}
             </div>
             <p className="dues-pay-note">
-              This records a payment for the union office. No money moves through this site and no
-              payment details are collected.
+              Quote reference {payTarget.reference} when you pay the union office by mobile money, bank
+              transfer or cash. The office records your payment once it has been verified. This site
+              does not take payments or mark invoices as paid.
             </p>
           </div>
         )}

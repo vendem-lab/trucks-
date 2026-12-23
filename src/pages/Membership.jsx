@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import PageHero from '../components/PageHero.jsx';
 import Field from '../components/Field.jsx';
 import GoogleButton from '../components/GoogleButton.jsx';
+import EmailMfaForm from '../components/EmailMfaForm.jsx';
 import Icon from '../components/Icon.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import {
@@ -56,7 +57,8 @@ const JOIN_STEPS = [
 ];
 
 export default function Membership() {
-  const { session, loginWithGoogle } = useAuth();
+  const { session, pendingMfa, loginWithGoogle, verifyMfa, cancelMfa } = useAuth();
+  const navigate = useNavigate();
   const { push } = useToast();
   const applyingWithAccount = Boolean(session?.profileMissing);
   const [form, setForm] = useState(() => ({
@@ -67,6 +69,10 @@ export default function Membership() {
   const [errors, setErrors] = useState({});
   const [created, setCreated] = useState(null);
   const [googleBusy, setGoogleBusy] = useState(false);
+  const [applicationChallenge, setApplicationChallenge] = useState(null);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState('');
+  const activeChallenge = applicationChallenge || pendingMfa;
 
   const member =
     session?.role === 'member' && !session.profileMissing
@@ -105,6 +111,10 @@ export default function Membership() {
       const result = await loginWithGoogle();
       if (!result.ok) {
         push(result.error, 'error');
+        return;
+      }
+      if (result.mfaRequired) {
+        push('A verification code has been sent to your email.', 'success');
         return;
       }
       if (result.session.profileMissing) {
@@ -146,6 +156,11 @@ export default function Membership() {
       const member = applyingWithAccount
         ? await submitMemberApplication(form)
         : await createMemberAccount(form);
+      if (member.mfaRequired) {
+        setApplicationChallenge(member.challenge);
+        push('Enter the verification code sent to your email to finish applying.', 'success');
+        return;
+      }
       setCreated(member);
       setForm(EMPTY);
       push('Application received. Your account is pending office approval.', 'success');
@@ -157,6 +172,50 @@ export default function Membership() {
       setErrors((current) => ({ ...current, email: messages[error.code] || error.message }));
       push('We could not submit your application. Check the form and try again.', 'error');
     }
+  };
+
+  const handleMfaVerify = async (code) => {
+    setMfaBusy(true);
+    setMfaError('');
+    const result = await verifyMfa(code, activeChallenge);
+    setMfaBusy(false);
+    if (!result.ok) {
+      setMfaError(result.error);
+      return;
+    }
+
+    setApplicationChallenge(null);
+    if (result.purpose === 'application') {
+      try {
+        const member = await submitMemberApplication(form);
+        setCreated(member);
+        setForm(EMPTY);
+        push('Application received. Your account is pending office approval.', 'success');
+      } catch (error) {
+        setErrors((current) => ({ ...current, email: error.message }));
+        push('We could not submit your application. Check the form and try again.', 'error');
+      }
+      return;
+    }
+
+    if (result.session.profileMissing) {
+      setForm((current) => ({
+        ...current,
+        name: current.name || result.session.name || '',
+        email: result.session.email || current.email
+      }));
+      push('Email verified. Finish the rest of the application below.', 'success');
+      return;
+    }
+
+    const destination = result.session.role === 'staff' ? '/admin' : '/portal';
+    push('You already have a union account. Opening your account…', 'success');
+    navigate(destination, { replace: true });
+  };
+
+  const handleMfaCancel = () => {
+    setApplicationChallenge(null);
+    cancelMfa();
   };
 
   return (
@@ -269,7 +328,7 @@ export default function Membership() {
       <section className="section" id="join">
         <div className="container join-layout">
           <div className="join-main">
-            {!DEMO_MODE && !session && !created && (
+            {!DEMO_MODE && !session && !created && !activeChallenge && (
               <div className="card join-google">
                 <div className="join-google-copy">
                   <span className="eyebrow">Fast track</span>
@@ -328,6 +387,16 @@ export default function Membership() {
                     Open the admin workspace <Icon name="arrowRight" size={16} />
                   </Link>
                 </div>
+              </div>
+            ) : activeChallenge ? (
+              <div className="card join-form-card">
+                <EmailMfaForm
+                  email={activeChallenge.email}
+                  error={mfaError}
+                  busy={mfaBusy}
+                  onVerify={handleMfaVerify}
+                  onCancel={handleMfaCancel}
+                />
               </div>
             ) : created ? (
               <div className="card application-success">

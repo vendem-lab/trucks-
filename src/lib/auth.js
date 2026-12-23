@@ -4,6 +4,7 @@ import {
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithCustomToken,
   signOut as firebaseSignOut,
   updateProfile,
   updatePassword as firebaseUpdatePassword
@@ -123,6 +124,12 @@ export function subscribeToAuth(callback) {
     }
 
     try {
+      const token = await user.getIdTokenResult();
+      if (token.claims.emailMfa !== true) {
+        callback(null);
+        return;
+      }
+
       const profile = await getDoc(doc(firebaseDb, 'users', user.uid));
       if (!profile.exists()) {
         callback({
@@ -162,6 +169,87 @@ export function subscribeToAuth(callback) {
       });
     }
   });
+}
+
+async function requestEmailMfaChallenge(user, purpose = 'login') {
+  const token = await user.getIdToken();
+  const response = await fetch('/api/auth/mfa', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ action: 'begin', purpose })
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Could not send a verification code.');
+  return result;
+}
+
+export async function beginEmailMfa(purpose = 'login') {
+  const user = firebaseAuth.currentUser;
+  if (!user) throw new Error('Sign in before requesting a verification code.');
+  try {
+    const challenge = await requestEmailMfaChallenge(user, purpose);
+    await firebaseSignOut(firebaseAuth);
+    return challenge;
+  } catch (error) {
+    await firebaseSignOut(firebaseAuth).catch(() => {});
+    throw error;
+  }
+}
+
+export async function completeEmailMfa(challenge, code) {
+  const response = await fetch('/api/auth/mfa', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      action: 'verify',
+      uid: challenge.uid,
+      challengeId: challenge.challengeId,
+      code: String(code || '').trim()
+    })
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Could not verify the code.');
+
+  const credential = await signInWithCustomToken(firebaseAuth, result.customToken);
+  const token = await credential.user.getIdTokenResult();
+  if (token.claims.emailMfa !== true) {
+    await firebaseSignOut(firebaseAuth);
+    throw new Error('Email verification did not complete. Please try again.');
+  }
+
+  const profile = await getDoc(doc(firebaseDb, 'users', credential.user.uid));
+  if (!profile.exists()) {
+    return {
+      uid: credential.user.uid,
+      email: credential.user.email || '',
+      name: credential.user.displayName || 'Member',
+      role: 'member',
+      memberId: credential.user.uid,
+      memberStatus: 'pending',
+      tier: 'independent',
+      profileMissing: true
+    };
+  }
+
+  const data = profile.data();
+  if (data.memberStatus === 'pending') {
+    await firebaseSignOut(firebaseAuth);
+    throw new Error('Your application is awaiting office approval.');
+  }
+  return {
+    uid: credential.user.uid,
+    email: credential.user.email || '',
+    name: data.name || credential.user.displayName || 'Member',
+    role: data.role === 'staff' ? 'staff' : 'member',
+    memberId: data.memberId || credential.user.uid,
+    memberStatus: data.memberStatus || 'pending',
+    tier: data.tier || 'independent',
+    staffRole: data.staffRole || ''
+  };
 }
 
 export async function signIn(email, password) {
@@ -206,26 +294,9 @@ export async function signIn(email, password) {
   );
 
   try {
-    const profile = await getDoc(doc(firebaseDb, 'users', credential.user.uid));
-    if (!profile.exists()) {
-      await firebaseSignOut(firebaseAuth);
-      throw new Error('Your account profile is missing. Contact the union office.');
-    }
-    const data = profile.data();
-    if (data.memberStatus === 'pending') {
-      await firebaseSignOut(firebaseAuth);
-      throw new Error('Your application is awaiting office approval.');
-    }
-    return {
-      uid: credential.user.uid,
-      email: credential.user.email || '',
-      name: data.name || credential.user.displayName || 'Member',
-      role: data.role === 'staff' ? 'staff' : 'member',
-      memberId: data.memberId || credential.user.uid,
-      memberStatus: data.memberStatus || 'pending',
-      tier: data.tier || 'independent',
-      staffRole: data.staffRole || ''
-    };
+    const challenge = await requestEmailMfaChallenge(credential.user);
+    await firebaseSignOut(firebaseAuth);
+    return { mfaRequired: true, challenge };
   } catch (error) {
     await firebaseSignOut(firebaseAuth).catch(() => {});
     throw error;
@@ -239,39 +310,14 @@ export async function signInWithGoogle() {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   const credential = await signInWithPopup(firebaseAuth, provider);
-  const profile = await getDoc(doc(firebaseDb, 'users', credential.user.uid));
-
-  if (!profile.exists()) {
-    // Keep the Google account signed in so the membership form can attach the
-    // application to this account. The profile is only created on submission.
-    return {
-      uid: credential.user.uid,
-      email: credential.user.email || '',
-      name: credential.user.displayName || 'Member',
-      role: 'member',
-      memberId: credential.user.uid,
-      memberStatus: 'pending',
-      tier: 'independent',
-      profileMissing: true
-    };
-  }
-
-  const data = profile.data();
-  if (data.memberStatus === 'pending') {
+  try {
+    const challenge = await requestEmailMfaChallenge(credential.user);
     await firebaseSignOut(firebaseAuth);
-    throw new Error('Your application is awaiting office approval.');
+    return { mfaRequired: true, challenge };
+  } catch (error) {
+    await firebaseSignOut(firebaseAuth).catch(() => {});
+    throw error;
   }
-
-  return {
-    uid: credential.user.uid,
-    email: credential.user.email || '',
-    name: data.name || credential.user.displayName || 'Member',
-    role: data.role === 'staff' ? 'staff' : 'member',
-    memberId: data.memberId || credential.user.uid,
-    memberStatus: data.memberStatus || 'pending',
-    tier: data.tier || 'independent',
-    staffRole: data.staffRole || ''
-  };
 }
 
 function applicationRecord(payload, uid, email) {
@@ -334,21 +380,11 @@ export async function createMemberAccount(payload) {
     } catch {
       throw error;
     }
-    const existing = await getDoc(doc(firebaseDb, 'users', credential.user.uid));
-    if (existing.exists()) {
-      await firebaseSignOut(firebaseAuth).catch(() => {});
-      throw error;
-    }
   }
 
-  const accountUid = credential.user.uid;
-  const member = applicationRecord(payload, accountUid, email);
-
   try {
-    const submitted = await submitApplication(member, accountUid, email);
-    // Applications require office approval; do not leave a pending applicant authenticated.
-    await firebaseSignOut(firebaseAuth);
-    return submitted;
+    const challenge = await beginEmailMfa('application');
+    return { mfaRequired: true, challenge };
   } catch (error) {
     await firebaseSignOut(firebaseAuth).catch(() => {});
     throw error;
@@ -362,9 +398,13 @@ export async function submitMemberApplication(payload) {
   if (!user) throw new Error('Sign in with Google again to finish your application.');
 
   const email = String(user.email || payload.email || '').trim().toLowerCase();
-  const member = applicationRecord(payload, user.uid, email);
 
   try {
+    const existingProfile = await getDoc(doc(firebaseDb, 'users', user.uid));
+    if (existingProfile.exists()) {
+      throw new Error('An account already exists for this email. Sign in instead.');
+    }
+    const member = applicationRecord(payload, user.uid, email);
     const submitted = await submitApplication(member, user.uid, email);
     await firebaseSignOut(firebaseAuth);
     return submitted;

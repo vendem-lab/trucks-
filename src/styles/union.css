@@ -2281,6 +2281,10 @@
   pointer-events: none;
 }
 
+.dues-method-static {
+  cursor: default;
+}
+
 .dues-method.is-selected {
   border-color: var(--brand);
   background: var(--brand-soft);

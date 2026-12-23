@@ -92,7 +92,9 @@ export const registerForEvent = onCall(async (request) => {
 });
 
 export const payDues = onCall(async (request) => {
-  const auth = requireAuth(request);
+  // Recording a payment is a staff action until a verified payment provider
+  // webhook is integrated. Members must never be able to mark dues as paid.
+  await requireStaff(request);
   const duesId = String(request.data?.duesId || '');
   const method = String(request.data?.method || '');
   if (!duesId) throw new HttpsError('invalid-argument', 'Dues invoice id is required.');
@@ -101,16 +103,8 @@ export const payDues = onCall(async (request) => {
   }
 
   const invoiceRef = db.doc(`dues/${duesId}`);
-  const [invoice, profile] = await Promise.all([
-    invoiceRef.get(),
-    db.doc(`users/${auth.uid}`).get()
-  ]);
+  const invoice = await invoiceRef.get();
   if (!invoice.exists) throw new HttpsError('not-found', 'Dues invoice not found.');
-
-  const isStaff = profile.data()?.role === 'staff';
-  if (!isStaff && invoice.data().memberId !== auth.uid) {
-    throw new HttpsError('permission-denied', 'You can only pay your own dues.');
-  }
   if (invoice.data().status === 'paid') return { ok: true };
   if (invoice.data().status === 'waived') {
     throw new HttpsError('failed-precondition', 'This invoice has been waived.');

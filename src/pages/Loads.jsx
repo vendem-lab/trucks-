@@ -250,7 +250,7 @@ export default function Loads() {
       <PageHero
         eyebrow="Members only · verified daily"
         title="Loads that are checked before they reach you."
-        description="Every shipper on this board is verified by the union office. Contact details unlock for members in good standing, and the union never takes a cut of your rate."
+        description="Every shipper on this board is verified by the union office. Shipper contacts are shared with the active member who claims a load, and the union never takes a cut of your rate."
       >
         <div className="page-hero-actions">
           {session ? (
@@ -301,7 +301,7 @@ export default function Loads() {
                 <StatusBadge status={member.status} />
                 <div>
                   <strong>{member.name}</strong>
-                  <span>{unlocked ? 'Contacts unlocked' : 'Contacts locked until dues are clear'}</span>
+                  <span>{unlocked ? 'Active member · claim to see contacts' : 'Active membership required to claim'}</span>
                 </div>
               </div>
             ) : (
@@ -372,7 +372,9 @@ export default function Loads() {
                   key={load.id}
                   load={load}
                   contact={
-                    (state.loadContacts || []).find((entry) => entry.loadId === load.id) || null
+                    unlocked && load.filledById === member?.id
+                      ? (state.loadContacts || []).find((entry) => entry.loadId === load.id) || null
+                      : null
                   }
                   unlocked={unlocked}
                   showContact
@@ -421,7 +423,7 @@ export default function Loads() {
                       )}
                       {unlocked ? (
                         <span className="load-lock load-lock-open">
-                          <Icon name="phone" size={14} /> Contact visible
+                          <Icon name="phone" size={14} /> Contact shared after claiming
                         </span>
                       ) : (
                         <span className="load-lock">

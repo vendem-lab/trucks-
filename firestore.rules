@@ -1,7 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.get('emailMfa', false) == true;
+    }
     function userDoc(uid) { return /databases/$(database)/documents/users/$(uid); }
     function memberDoc(uid) { return /databases/$(database)/documents/members/$(uid); }
     function eventDoc(id) { return /databases/$(database)/documents/events/$(id); }
@@ -119,8 +122,9 @@ service cloud.firestore {
         && data.outcome in ['delivered', 'problem']
         && data.loadId is string
         && data.loadReference is string
+        && data.loadReference.size() >= 8
         && data.loadReference.size() <= 40
-        && data.loadReference.matches('^LD-[0-9-]+$')
+        && data.loadReference.matches('^LD-[A-Z0-9-]+$')
         && data.contactEmail is string
         && data.contactEmail.size() <= 160
         && data.contactEmail.matches('^[^@]+@[^@]+[.][^@]+$')
@@ -222,8 +226,12 @@ service cloud.firestore {
           && existsAfter(deliveryPath(id)));
     }
     match /loadContacts/{loadId} {
-      // Contact details are private to staff and approved active members.
-      allow read: if isStaff() || isActiveMember(request.auth.uid);
+      // Contact details are private to staff and the active member who claimed
+      // this specific load. Other members cannot list or read them.
+      allow read: if isStaff()
+        || (isActiveMember(request.auth.uid)
+          && exists(loadPath(loadId))
+          && get(loadPath(loadId)).data.get('filledById', '') == request.auth.uid);
       allow create, update, delete: if isStaff();
     }
     match /deliveries/{loadId} {
@@ -243,15 +251,18 @@ service cloud.firestore {
       allow update, delete: if isStaff();
     }
     match /deliveryConfirmations/{id} {
-      // Shippers confirm anonymously: the load reference and the contact email
-      // on the private loadContacts document act as the two factors.
-      allow create: if validDeliveryConfirmation(request.resource.data)
-        && exists(loadPath(request.resource.data.loadId))
-        && get(loadPath(request.resource.data.loadId)).data.get('status', '') == 'delivered'
-        && get(loadPath(request.resource.data.loadId)).data.get('reference', '')
+      // Shippers confirm anonymously: the random load reference and the contact
+      // email on the private loadContacts document act as the two factors.
+      // The document id must equal the load id so each load accepts only one
+      // confirmation; a second create targets an existing document and is denied.
+      allow create: if id == request.resource.data.loadId
+        && validDeliveryConfirmation(request.resource.data)
+        && exists(loadPath(id))
+        && get(loadPath(id)).data.get('status', '') == 'delivered'
+        && get(loadPath(id)).data.get('reference', '')
           == request.resource.data.loadReference
-        && exists(contactPath(request.resource.data.loadId))
-        && get(contactPath(request.resource.data.loadId)).data.get('contactEmail', '')
+        && exists(contactPath(id))
+        && get(contactPath(id)).data.get('contactEmail', '')
           == request.resource.data.contactEmail;
       allow read, update: if isStaff();
       allow delete: if isStaff();
@@ -285,16 +296,9 @@ service cloud.firestore {
       allow list: if isStaff() || (signedIn() && resource.data.memberId == request.auth.uid);
       allow get: if isStaff() || (signedIn() && resource.data.memberId == request.auth.uid);
       allow create, delete: if isStaff();
-      // Members can settle their own outstanding invoice; staff can adjust any.
-      allow update: if isStaff()
-        || (signedIn()
-          && resource.data.memberId == request.auth.uid
-          && resource.data.status in ['due', 'overdue']
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'status', 'paidAt', 'method', 'note'
-          ])
-          && request.resource.data.status == 'paid'
-          && request.resource.data.method in ['momo', 'bank', 'cash']);
+      // Only staff may record payments. Members can read their own invoices,
+      // but cannot mark them paid without verified payment.
+      allow update: if isStaff();
     }
     match /alerts/{id} {
       allow list, get: if isStaff() || (signedIn() && resource.data.memberId == request.auth.uid);
@@ -356,6 +360,12 @@ service cloud.firestore {
     match /notificationFailures/{id} {
       allow read: if isStaff();
       allow write: if false;
+    }
+    match /emailMfaChallenges/{id} {
+      allow read, write: if false;
+    }
+    match /emailMfaRateLimits/{id} {
+      allow read, write: if false;
     }
     match /smsMessages/{id} {
       // Staff read the SMS history; the serverless function writes each send

@@ -15,7 +15,16 @@ export function normalizeEmail(value) {
 }
 
 export function isValidLoadReference(value) {
-  return /^LD-\d{4}-\d+$/.test(String(value ?? '').trim().toUpperCase());
+  return /^LD-[A-Z0-9-]{5,38}$/.test(String(value ?? '').trim().toUpperCase());
+}
+
+const REFERENCE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function createLoadReference(now = new Date()) {
+  const bytes = new Uint8Array(10);
+  globalThis.crypto.getRandomValues(bytes);
+  const token = Array.from(bytes, (byte) => REFERENCE_ALPHABET[byte % REFERENCE_ALPHABET.length]).join('');
+  return `LD-${now.getFullYear()}-${token}`;
 }
 
 export function validateDelivery({ note, photo } = {}) {

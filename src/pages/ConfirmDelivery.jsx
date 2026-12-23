@@ -56,7 +56,7 @@ export default function ConfirmDelivery() {
       <PageHero
         eyebrow="For shippers"
         title="Confirm a delivery."
-        description="Tell the union office whether a load arrived. Use the reference on the load, for example LD-2026-1049, and the email address the load was posted with."
+        description="Tell the union office whether a load arrived. Use the reference from your load posting and the email address the load was posted with. Each load accepts one confirmation."
       />
 
       <section className="section">
@@ -71,6 +71,7 @@ export default function ConfirmDelivery() {
             </p>
             <ul className="check-list">
               <li><Icon name="check" size={16} /> Only the email used to post the load can confirm it</li>
+              <li><Icon name="check" size={16} /> One confirmation is accepted per load</li>
               <li><Icon name="check" size={16} /> Confirm delivery or report a problem with the load</li>
               <li><Icon name="check" size={16} /> The union office reviews every confirmation</li>
             </ul>
@@ -120,13 +121,13 @@ export default function ConfirmDelivery() {
                     htmlFor="confirm-reference"
                     required
                     error={errors.reference}
-                    hint="Shown as LD-2026-0000 on the load."
+                    hint="Shown on your load posting, e.g. LD-2026-K7M2Q9X4."
                   >
                     <input
                       id="confirm-reference"
                       value={form.reference}
                       onChange={update('reference')}
-                      placeholder="LD-2026-1049"
+                      placeholder="LD-2026-K7M2Q9X4"
                       autoComplete="off"
                     />
                   </Field>
